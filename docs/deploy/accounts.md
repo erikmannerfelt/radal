@@ -76,6 +76,28 @@ What the pick manager shows an operator is counts and coverage, never the
 picks themselves: opening or downloading someone else's picks still needs the
 `picks` download scope.
 
+### Notes
+
+Notes and tasks on radargrams, groups and the project are for the people
+who prepare the data, not for the people picking it: someone who reads what
+others think of a radargram no longer picks it independently. So by
+default only operators and administrators read them. Under
+**Settings → Access**, **Notes are read by** can open them to pickers, or
+to viewers as well.
+
+| Who | Can |
+|---|---|
+| Reads notes, and is a `picker` or above | Post notes, tasks and replies; edit their own; delete and convert their own between note and task. |
+| Reads notes, and is a `viewer` | Read only. |
+| Does not read notes, and is a `picker` or `operator` | Post *blind*: a note or task on a radargram that the people who read notes see. Afterwards they see their own posts and whether each was resolved, but not the replies, so the others can discuss it before answering. |
+| `operator` | Resolve anyone's task, and reopen it. The author of a task may reopen it too. |
+| `admin` | Delete or convert anyone's entry. Nobody edits someone else's words. |
+
+Resolving, reopening and converting are written into the thread, with who
+did it and when. A deleted entry leaves a line saying who deleted it, so the
+replies under it still make sense. Notes need an account: someone who is not
+signed in never sees them, even in a project anyone can read.
+
 ## Downloads
 
 Separately from their role, each membership has a **download scope**, which

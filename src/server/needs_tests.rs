@@ -59,6 +59,7 @@ const PARAMETERS: &[(&str, &str)] = &[
     ("dem", "mettebreen"),
     ("item", "bed_median"),
     ("name", "viewer-none"),
+    ("thread", "radargram:line-01"),
 ];
 
 /// What a [`Case`] can build its requests from.
@@ -564,7 +565,59 @@ fn bulk_passwords(_: &Fixture, _: &[Value]) -> Payload {
 }
 
 /// One per operation in the spec.
+/// The path of [`RADARGRAM`]'s notes thread (#587).
+const THREAD: &str = "/api/v1/projects/{key}/notes/threads/{thread}";
+
+/// A note on [`RADARGRAM`], or for a caller who may not read notes, a
+/// blind post: either way their own.
+fn note() -> Vec<Step> {
+    vec![Step::Send {
+        method: "POST",
+        path: THREAD,
+        body: |_, _| Payload::Json(json!({"text": "Needs more gain"})),
+        bind: Some(("entry", "id")),
+        by_admin: false,
+    }]
+}
+
+/// A task on [`RADARGRAM`].
+fn task() -> Vec<Step> {
+    vec![Step::Send {
+        method: "POST",
+        path: THREAD,
+        body: |_, _| Payload::Json(json!({"text": "Increase the gain", "kind": "task"})),
+        bind: Some(("entry", "id")),
+        by_admin: false,
+    }]
+}
+
+/// That task, resolved.
+fn resolved_task() -> Vec<Step> {
+    let mut steps = task();
+    steps.push(send(
+        "POST",
+        "/api/v1/projects/{key}/notes/threads/{thread}/entries/{entry}/resolve",
+        |_, _| Payload::None,
+    ));
+    steps
+}
+
 const CASES: &[Case] = &[
+    // Notes (#587).
+    Case::new("notes_summary"),
+    Case::new("recent_notes"),
+    Case::new("get_thread"),
+    Case::new("post_entry").body(|_, _| Payload::Json(json!({"text": "Odd feature here"}))),
+    Case::new("mark_seen").body(|_, _| Payload::Json(json!({"entry": 0}))),
+    Case::new("edit_entry")
+        .setup(note)
+        .body(|_, _| Payload::Json(json!({"text": "Needs less gain"}))),
+    Case::new("delete_entry").setup(note),
+    Case::new("convert_entry")
+        .setup(note)
+        .body(|_, _| Payload::Json(json!({"kind": "task"}))),
+    Case::new("resolve_entry").setup(task),
+    Case::new("reopen_entry").setup(resolved_task),
     // Server.
     Case::new("health"),
     Case::new("openapi_json"),

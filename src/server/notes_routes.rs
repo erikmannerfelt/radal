@@ -1,0 +1,781 @@
+//! Notes and tasks on radargrams, groups and the project (#587).
+//!
+//! ```text
+//! GET    /api/v1/notes/summary                              every thread at a glance
+//! GET    /api/v1/notes/recent                               the latest entries, all threads
+//! GET    /api/v1/notes/threads/{thread}                     one thread
+//! POST   /api/v1/notes/threads/{thread}                     post a note, task or reply
+//! PUT    /api/v1/notes/threads/{thread}/seen                read up to an entry
+//! PATCH  /api/v1/notes/threads/{thread}/entries/{entry}     edit its text
+//! DELETE /api/v1/notes/threads/{thread}/entries/{entry}     delete it
+//! POST   /api/v1/notes/threads/{thread}/entries/{entry}/convert
+//! POST   /api/v1/notes/threads/{thread}/entries/{entry}/resolve
+//! POST   /api/v1/notes/threads/{thread}/entries/{entry}/reopen
+//! ```
+//!
+//! `{thread}` is `project`, `group:<id>` or `radargram:<id>`.
+//!
+//! # Who may do what
+//!
+//! Reading is a role the administrator sets, `operator` unless they choose
+//! otherwise ([`members::MemberSet::notes_read_role`]), and it needs an
+//! account: an anonymous reader of a public project does not see the
+//! team's notes. A viewer who may read only ever reads.
+//!
+//! - Post, reply: may read, and at least `picker`.
+//! - Post blind: a `picker` or `operator` who may not read, to a radargram,
+//!   top-level ([`notes::Sight::OwnPosts`]).
+//! - Edit: the author. Delete and convert: the author, or an `admin`.
+//! - Resolve: an `operator`. Reopen: an `operator`, or the author.
+//!
+//! A read-only server or an archived project caps everyone at `viewer`
+//! for what they may *do*, but not for what they may read
+//! ([`Caller::reader_role`]).
+
+use std::sync::Arc;
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum::Json;
+
+use super::app::AppState;
+use super::auth::Caller;
+use super::needs::{Needs, Who};
+use super::routes::{ApiError, ErrorBody};
+use crate::identity::UserId;
+use crate::project::members;
+use crate::project::notes::{
+    self, Anchor, Entry, Event, Kind, NotesError, Post, Sight, Stamp, Summary,
+};
+use crate::project::roles::Role;
+use crate::project::Project;
+
+/// The most entries `GET /api/v1/notes/recent` answers with.
+const MAX_RECENT: usize = 500;
+
+/// What the caller may do with notes in this project.
+struct Access<'a> {
+    project: &'a Project,
+    user: UserId,
+    sight: Sight,
+    /// May post notes, tasks and replies to any thread.
+    post: bool,
+    /// May post blind to a radargram instead.
+    blind: bool,
+    /// May resolve and reopen anyone's task.
+    resolve: bool,
+    /// May delete and convert anyone's entry.
+    moderate: bool,
+    read_role: Role,
+}
+
+impl Access<'_> {
+    fn is_author(&self, entry: &Entry) -> bool {
+        entry.by == self.user.as_str()
+    }
+
+    fn reads(&self) -> bool {
+        self.sight == Sight::All
+    }
+}
+
+/// Who the caller is to notes, or why they cannot see any.
+fn access<'a>(state: &'a AppState, caller: &Caller) -> Result<Access<'a>, ApiError> {
+    let project = state.project.as_ref().ok_or_else(|| {
+        ApiError::conflict(
+            "not_a_project",
+            "This catalog is not a Ridal project, so there is nowhere to keep \
+             notes. Run `ridal project init` in the directory you are \
+             serving, then restart.",
+        )
+    })?;
+    let user = caller.user.clone().ok_or_else(|| {
+        ApiError::unauthorized("authentication_required", "Sign in to read notes.")
+    })?;
+    let read_role = members::read_for_access(project.documents()).notes_read_role();
+    let reads = caller.reader_role >= read_role;
+    let sight = if reads {
+        Sight::All
+    } else if caller.reader_role >= Role::Picker {
+        Sight::OwnPosts(user.as_str().to_string())
+    } else {
+        return Err(ApiError::forbidden(
+            "notes_not_shared",
+            format!(
+                "Notes in this project are read by the {read_role} role and above, \
+                 and you are a {}.",
+                caller.reader_role
+            ),
+        ));
+    };
+    let writes = caller.may(Role::Picker);
+    Ok(Access {
+        project,
+        user,
+        post: reads && writes,
+        blind: !reads && writes,
+        resolve: reads && caller.may(Role::Operator),
+        moderate: caller.may(Role::Admin),
+        sight,
+        read_role,
+    })
+}
+
+/// Refuse a change unless the caller may make any at all, naming the
+/// reason the way every other write does: read-only, archived, or a role.
+fn require_writes(caller: &Caller, action: &str) -> Result<(), ApiError> {
+    caller.require(Role::Picker, action)
+}
+
+fn parse_thread(thread: &str) -> Result<Anchor, ApiError> {
+    Anchor::parse(thread).map_err(|e| ApiError::bad_request("invalid_thread", e))
+}
+
+fn notes_error(error: NotesError) -> ApiError {
+    match error {
+        NotesError::NoSuchEntry(_) => ApiError::not_found("no_such_entry", error.to_string()),
+        NotesError::Refused(code @ ("already_resolved" | "not_resolved"), message) => {
+            ApiError::conflict(code, message)
+        }
+        NotesError::Refused(code, message) => ApiError::bad_request(code, message),
+        NotesError::Store(_) | NotesError::Malformed { .. } => {
+            ApiError::internal("notes_failed", error.to_string())
+        }
+    }
+}
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+/// One entry, as the caller may see it, or a 404 as if it did not exist.
+fn visible_entry(access: &Access<'_>, anchor: &Anchor, id: u64) -> Result<Entry, ApiError> {
+    notes::read(access.project.documents(), anchor)
+        .map_err(notes_error)?
+        .and_then(|thread| thread.get(id).cloned())
+        .filter(|entry| access.sight.sees(entry))
+        .ok_or_else(|| notes_error(NotesError::NoSuchEntry(id)))
+}
+
+/// One entry of a thread, as the API answers with it: every field present,
+/// `null` where the entry has none.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(super) struct EntryView {
+    /// Unique within the thread, and increasing.
+    id: u64,
+    /// When it was written. RFC 3339, UTC.
+    at: String,
+    /// The account that wrote it, or did what an event records.
+    by: String,
+    kind: Kind,
+    /// The top-level note or task this replies to.
+    #[schema(required = true)]
+    parent: Option<u64>,
+    /// Markdown. Empty for an event, and for an entry that was deleted.
+    text: String,
+    /// For a radargram's thread, the radargram's revision when it was
+    /// written.
+    #[schema(required = true)]
+    revision: Option<String>,
+    /// Posted by someone who may not read the thread.
+    blind: bool,
+    /// When its text was last changed.
+    #[schema(required = true)]
+    edited_at: Option<String>,
+    /// For a task, who resolved it; `null` while it is open.
+    #[schema(required = true)]
+    resolved: Option<Stamp>,
+    /// Who deleted it.
+    #[schema(required = true)]
+    deleted: Option<Stamp>,
+    /// For an event, what happened.
+    #[schema(required = true)]
+    event: Option<Event>,
+}
+
+impl From<Entry> for EntryView {
+    fn from(entry: Entry) -> Self {
+        Self {
+            id: entry.id,
+            at: entry.at,
+            by: entry.by,
+            kind: entry.kind,
+            parent: entry.parent,
+            text: entry.text,
+            revision: entry.revision,
+            blind: entry.blind,
+            edited_at: entry.edited_at,
+            resolved: entry.resolved,
+            deleted: entry.deleted,
+            event: entry.event,
+        }
+    }
+}
+
+/// What the caller may do in a thread, for the page to offer only that.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(super) struct Abilities {
+    /// Whether they read notes, rather than only their own blind posts.
+    read: bool,
+    /// Whether they may post notes, tasks and replies.
+    post: bool,
+    /// Whether they may post blind: top-level, to a radargram, without
+    /// reading the thread.
+    blind: bool,
+    /// Whether they may resolve and reopen anyone's task.
+    resolve: bool,
+    /// Whether they may delete and convert anyone's entry.
+    moderate: bool,
+    /// The role that reads notes in this project.
+    read_role: Role,
+}
+
+impl Abilities {
+    fn of(access: &Access<'_>) -> Self {
+        Self {
+            read: access.reads(),
+            post: access.post,
+            blind: access.blind,
+            resolve: access.resolve,
+            moderate: access.moderate,
+            read_role: access.read_role,
+        }
+    }
+}
+
+/// `GET /api/v1/notes/threads/{thread}`.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(super) struct ThreadView {
+    /// The thread, as `project`, `group:<id>` or `radargram:<id>`.
+    thread: String,
+    /// Its entries the caller may see, oldest first.
+    entries: Vec<EntryView>,
+    /// The last entry the caller has read, by id.
+    seen: u64,
+    may: Abilities,
+}
+
+/// One thread: every entry, or for someone who may only post blind, their
+/// own posts. An empty thread is not an error.
+#[utoipa::path(
+    get,
+    path = "/api/v1/notes/threads/{thread}",
+    tag = "Notes",
+    responses(
+        (status = 200, description = "The thread.", body = ThreadView),
+        (status = 400, description = "`invalid_thread`.", body = ErrorBody),
+        (status = 403, description = "`notes_not_shared`: the caller's role does not read notes here.", body = ErrorBody),
+    ),
+    extensions(("x-ridal-needs" = json!(Needs::new(Who::Role(Role::Picker))))),
+)]
+// A `picker` reads their own blind posts; reading the rest needs the
+// project's notes role, `operator` unless an administrator chose another.
+pub(super) async fn get_thread(
+    State(state): State<Arc<AppState>>,
+    caller: Caller,
+    Path(thread): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    let access = access(&state, &caller)?;
+    let anchor = parse_thread(&thread)?;
+    let entries = notes::read(access.project.documents(), &anchor)
+        .map_err(notes_error)?
+        .unwrap_or_default()
+        .entries
+        .into_iter()
+        .filter(|entry| access.sight.sees(entry))
+        .map(EntryView::from)
+        .collect();
+    let seen = notes::read_seen(access.project.documents(), &access.user)
+        .get(&anchor.key())
+        .copied()
+        .unwrap_or(0);
+    Ok(Json(ThreadView {
+        thread: anchor.key(),
+        entries,
+        seen,
+        may: Abilities::of(&access),
+    }))
+}
+
+/// The body of `POST /api/v1/notes/threads/{thread}`.
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+pub struct PostBody {
+    /// Markdown, at most 10 000 characters.
+    text: String,
+    /// `note` or `task`; `note` when left out. A reply is always a note.
+    #[serde(default)]
+    kind: Option<Kind>,
+    /// The top-level note or task this replies to.
+    #[serde(default)]
+    parent: Option<u64>,
+}
+
+/// Post a note, a task or a reply. Someone who may not read notes posts
+/// blind: to a radargram, not as a reply, and sees only their own posts
+/// afterwards.
+#[utoipa::path(
+    post,
+    path = "/api/v1/notes/threads/{thread}",
+    tag = "Notes",
+    request_body = PostBody,
+    responses(
+        (status = 201, description = "The entry as saved.", body = EntryView),
+        (status = 400, description = "`invalid_thread`, `empty_text`, `text_too_long`, `invalid_kind` or `invalid_parent`.", body = ErrorBody),
+        (status = 403, description = "`notes_not_shared`: the caller may not read this thread, and a blind post goes only to a radargram.", body = ErrorBody),
+        (status = 404, description = "No such radargram or group, or no such parent entry.", body = ErrorBody),
+    ),
+    extensions(("x-ridal-needs" = json!(Needs::new(Who::Role(Role::Picker))))),
+)]
+pub(super) async fn post_entry(
+    State(state): State<Arc<AppState>>,
+    caller: Caller,
+    Path(thread): Path<String>,
+    Json(body): Json<PostBody>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_writes(&caller, "post notes")?;
+    let access = access(&state, &caller)?;
+    let anchor = parse_thread(&thread)?;
+    let kind = body.kind.unwrap_or(Kind::Note);
+
+    // Blind posts are top-level radargram posts, so the operators who read
+    // them see them where the problem is.
+    let blind = !access.post;
+    if blind && !(matches!(anchor, Anchor::Radargram(_)) && body.parent.is_none()) {
+        return Err(ApiError::forbidden(
+            "notes_not_shared",
+            format!(
+                "Notes in this project are read by the {} role and above. You can \
+                 still flag something on a radargram for them to see.",
+                access.read_role
+            ),
+        ));
+    }
+
+    // Only something that is there can be written about. Reading stays
+    // open for anything, so a thread outlives its group's last member.
+    let catalog = state.catalog();
+    let revision = match &anchor {
+        Anchor::Project => None,
+        Anchor::Group(id) => {
+            if catalog.entries_in_group(id.as_str()).is_empty() {
+                return Err(ApiError::not_found(
+                    "no_such_group",
+                    format!("No radargram is in a group called '{id}'."),
+                ));
+            }
+            None
+        }
+        Anchor::Radargram(id) => {
+            let entry = catalog.find_entry(id.as_str()).ok_or_else(|| {
+                ApiError::not_found(
+                    "no_such_radargram",
+                    format!("There is no radargram called '{id}'."),
+                )
+            })?;
+            Some(entry.revision_id.as_str().to_string())
+        }
+    };
+
+    let post = Post {
+        by: access.user.as_str().to_string(),
+        at: now(),
+        kind,
+        parent: body.parent,
+        text: body.text,
+        revision,
+        blind,
+    };
+    let entry = notes::update(access.project.documents(), &anchor, |thread| {
+        let id = thread.post(post.clone())?;
+        Ok(thread.get(id).cloned())
+    })
+    .map_err(notes_error)?
+    .ok_or_else(|| ApiError::internal("notes_failed", "The entry was not saved."))?;
+    // What they wrote is something they have read.
+    let _ = notes::mark_seen(access.project.documents(), &access.user, &anchor, entry.id);
+    Ok((StatusCode::CREATED, Json(EntryView::from(entry))))
+}
+
+/// The body of `PATCH /api/v1/notes/threads/{thread}/entries/{entry}`.
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+pub struct EditBody {
+    /// The new text: Markdown, at most 10 000 characters.
+    text: String,
+}
+
+/// Change the text of one's own note or task. It is marked as edited.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/notes/threads/{thread}/entries/{entry}",
+    tag = "Notes",
+    request_body = EditBody,
+    responses(
+        (status = 200, description = "The entry as saved.", body = EntryView),
+        (status = 400, description = "`invalid_thread`, `empty_text`, `text_too_long` or `not_editable`.", body = ErrorBody),
+        (status = 403, description = "`not_yours`: someone else's entry.", body = ErrorBody),
+        (status = 404, description = "No such entry the caller may see.", body = ErrorBody),
+    ),
+    extensions(("x-ridal-needs" = json!(Needs::new(Who::Role(Role::Picker)).own()))),
+)]
+pub(super) async fn edit_entry(
+    State(state): State<Arc<AppState>>,
+    caller: Caller,
+    Path((thread, id)): Path<(String, u64)>,
+    Json(body): Json<EditBody>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_writes(&caller, "edit notes")?;
+    let access = access(&state, &caller)?;
+    let anchor = parse_thread(&thread)?;
+    let entry = visible_entry(&access, &anchor, id)?;
+    if !access.is_author(&entry) {
+        return Err(not_yours("edit"));
+    }
+    let at = now();
+    let entry = notes::update(access.project.documents(), &anchor, |thread| {
+        thread.edit(id, &body.text, &at)?;
+        Ok(thread.get(id).cloned())
+    })
+    .map_err(notes_error)?
+    .ok_or_else(|| notes_error(NotesError::NoSuchEntry(id)))?;
+    Ok(Json(EntryView::from(entry)))
+}
+
+fn not_yours(action: &str) -> ApiError {
+    ApiError::forbidden(
+        "not_yours",
+        format!("Only the person who wrote an entry may {action} it."),
+    )
+}
+
+/// Delete a note or task. Its text is gone; a stub saying who deleted it
+/// stays, so its replies still read as replies. The author may, and an
+/// `admin` may delete anyone's.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/notes/threads/{thread}/entries/{entry}",
+    tag = "Notes",
+    responses(
+        (status = 204, description = "Deleted."),
+        (status = 400, description = "`invalid_thread` or `not_deletable`.", body = ErrorBody),
+        (status = 403, description = "`not_yours`: someone else's entry, and the caller is not an `admin`.", body = ErrorBody),
+        (status = 404, description = "No such entry the caller may see.", body = ErrorBody),
+    ),
+    extensions(("x-ridal-needs" = json!(Needs::new(Who::Role(Role::Picker)).own()))),
+)]
+pub(super) async fn delete_entry(
+    State(state): State<Arc<AppState>>,
+    caller: Caller,
+    Path((thread, id)): Path<(String, u64)>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_writes(&caller, "delete notes")?;
+    let access = access(&state, &caller)?;
+    let anchor = parse_thread(&thread)?;
+    let entry = visible_entry(&access, &anchor, id)?;
+    if !access.is_author(&entry) && !access.moderate {
+        return Err(not_yours("delete"));
+    }
+    let at = now();
+    notes::update(access.project.documents(), &anchor, |thread| {
+        thread.delete(id, access.user.as_str(), &at)
+    })
+    .map_err(notes_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The body of `POST …/entries/{entry}/convert`.
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+pub struct ConvertBody {
+    /// `note` or `task`.
+    kind: Kind,
+}
+
+/// Make a note a task, or a task a note. A resolved task that becomes a
+/// note loses its resolution. The author may, and an `admin` may convert
+/// anyone's.
+#[utoipa::path(
+    post,
+    path = "/api/v1/notes/threads/{thread}/entries/{entry}/convert",
+    tag = "Notes",
+    request_body = ConvertBody,
+    responses(
+        (status = 200, description = "The entry as saved.", body = EntryView),
+        (status = 400, description = "`invalid_thread`, `invalid_kind` or `not_convertible`: a reply, an event or a deleted entry.", body = ErrorBody),
+        (status = 403, description = "`not_yours`: someone else's entry, and the caller is not an `admin`.", body = ErrorBody),
+        (status = 404, description = "No such entry the caller may see.", body = ErrorBody),
+    ),
+    extensions(("x-ridal-needs" = json!(Needs::new(Who::Role(Role::Picker)).own()))),
+)]
+pub(super) async fn convert_entry(
+    State(state): State<Arc<AppState>>,
+    caller: Caller,
+    Path((thread, id)): Path<(String, u64)>,
+    Json(body): Json<ConvertBody>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_writes(&caller, "convert notes")?;
+    let access = access(&state, &caller)?;
+    let anchor = parse_thread(&thread)?;
+    let entry = visible_entry(&access, &anchor, id)?;
+    if !access.is_author(&entry) && !access.moderate {
+        return Err(not_yours("convert"));
+    }
+    let at = now();
+    let entry = notes::update(access.project.documents(), &anchor, |thread| {
+        thread.convert(id, body.kind, access.user.as_str(), &at)?;
+        Ok(thread.get(id).cloned())
+    })
+    .map_err(notes_error)?
+    .ok_or_else(|| notes_error(NotesError::NoSuchEntry(id)))?;
+    Ok(Json(EntryView::from(entry)))
+}
+
+/// Mark a task done. Reversible: anyone who may resolve, and the author,
+/// may reopen it, and both are recorded in the thread.
+#[utoipa::path(
+    post,
+    path = "/api/v1/notes/threads/{thread}/entries/{entry}/resolve",
+    tag = "Notes",
+    responses(
+        (status = 200, description = "The task as saved.", body = EntryView),
+        (status = 400, description = "`invalid_thread` or `not_a_task`.", body = ErrorBody),
+        (status = 404, description = "No such entry.", body = ErrorBody),
+        (status = 409, description = "`already_resolved`.", body = ErrorBody),
+    ),
+    extensions(("x-ridal-needs" = json!(Needs::new(Who::Role(Role::Operator))))),
+)]
+pub(super) async fn resolve_entry(
+    State(state): State<Arc<AppState>>,
+    caller: Caller,
+    Path((thread, id)): Path<(String, u64)>,
+) -> Result<impl IntoResponse, ApiError> {
+    caller.require(Role::Operator, "resolve tasks")?;
+    let access = access(&state, &caller)?;
+    let anchor = parse_thread(&thread)?;
+    if !access.resolve {
+        return Err(ApiError::forbidden(
+            "notes_not_shared",
+            "Resolving a task needs both the operator role and reading notes.",
+        ));
+    }
+    let at = now();
+    let entry = notes::update(access.project.documents(), &anchor, |thread| {
+        thread.resolve(id, access.user.as_str(), &at)?;
+        Ok(thread.get(id).cloned())
+    })
+    .map_err(notes_error)?
+    .ok_or_else(|| notes_error(NotesError::NoSuchEntry(id)))?;
+    Ok(Json(EntryView::from(entry)))
+}
+
+/// Open a resolved task again. An `operator` may, and so may the task's
+/// author.
+#[utoipa::path(
+    post,
+    path = "/api/v1/notes/threads/{thread}/entries/{entry}/reopen",
+    tag = "Notes",
+    responses(
+        (status = 200, description = "The task as saved.", body = EntryView),
+        (status = 400, description = "`invalid_thread` or `not_a_task`.", body = ErrorBody),
+        (status = 404, description = "No such entry the caller may see.", body = ErrorBody),
+        (status = 409, description = "`not_resolved`: it is already open.", body = ErrorBody),
+    ),
+    extensions(("x-ridal-needs" = json!(Needs::new(Who::Role(Role::Operator))))),
+)]
+// Declared as `operator`, which is who may reopen anyone's. The author of
+// a task may reopen their own at any role that posts, which the
+// declaration cannot say; the module documentation does.
+pub(super) async fn reopen_entry(
+    State(state): State<Arc<AppState>>,
+    caller: Caller,
+    Path((thread, id)): Path<(String, u64)>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_writes(&caller, "reopen tasks")?;
+    let access = access(&state, &caller)?;
+    let anchor = parse_thread(&thread)?;
+    if !access.resolve {
+        let own = visible_entry(&access, &anchor, id).is_ok_and(|entry| access.is_author(&entry));
+        if !own {
+            caller.require(Role::Operator, "reopen someone else's task")?;
+            return Err(ApiError::forbidden(
+                "notes_not_shared",
+                "Reopening someone else's task needs both the operator role and reading notes.",
+            ));
+        }
+    }
+    let at = now();
+    let entry = notes::update(access.project.documents(), &anchor, |thread| {
+        thread.reopen(id, access.user.as_str(), &at)?;
+        Ok(thread.get(id).cloned())
+    })
+    .map_err(notes_error)?
+    .ok_or_else(|| notes_error(NotesError::NoSuchEntry(id)))?;
+    Ok(Json(EntryView::from(entry)))
+}
+
+/// The body of `PUT /api/v1/notes/threads/{thread}/seen`.
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+pub struct SeenBody {
+    /// The last entry read, by id.
+    entry: u64,
+}
+
+/// `PUT /api/v1/notes/threads/{thread}/seen`.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(super) struct SeenView {
+    thread: String,
+    /// The last entry read, by id. Never lower than it was: a tab opened
+    /// earlier does not mark newer entries unread again.
+    seen: u64,
+}
+
+/// Record that the caller has read a thread up to an entry, which clears
+/// its unread marker.
+#[utoipa::path(
+    put,
+    path = "/api/v1/notes/threads/{thread}/seen",
+    tag = "Notes",
+    request_body = SeenBody,
+    responses(
+        (status = 200, description = "What is now read.", body = SeenView),
+        (status = 400, description = "`invalid_thread`.", body = ErrorBody),
+    ),
+    extensions(("x-ridal-needs" = json!(Needs::new(Who::Role(Role::Picker))))),
+)]
+// Not a change to the project, so a read-only server and an archived
+// project still keep it: it is the reader's own state, like a preference.
+pub(super) async fn mark_seen(
+    State(state): State<Arc<AppState>>,
+    caller: Caller,
+    Path(thread): Path<String>,
+    Json(body): Json<SeenBody>,
+) -> Result<impl IntoResponse, ApiError> {
+    let access = access(&state, &caller)?;
+    let anchor = parse_thread(&thread)?;
+    // No further than the thread goes, so an id from the future cannot
+    // hide entries that have not been written yet.
+    let last = notes::read(access.project.documents(), &anchor)
+        .map_err(notes_error)?
+        .map_or(0, |thread| thread.last_id());
+    let seen = notes::mark_seen(
+        access.project.documents(),
+        &access.user,
+        &anchor,
+        body.entry.min(last),
+    )
+    .map_err(notes_error)?;
+    Ok(Json(SeenView {
+        thread: anchor.key(),
+        seen,
+    }))
+}
+
+/// `GET /api/v1/notes/summary`.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(super) struct SummaryView {
+    /// Every thread with something the caller may see in it.
+    threads: Vec<Summary>,
+    may: Abilities,
+}
+
+/// Every thread at a glance: how many notes and open tasks, and whether
+/// someone else wrote something since the caller last read it.
+#[utoipa::path(
+    get,
+    path = "/api/v1/notes/summary",
+    tag = "Notes",
+    responses((status = 200, description = "The threads.", body = SummaryView)),
+    extensions(("x-ridal-needs" = json!(Needs::new(Who::Role(Role::Picker))))),
+)]
+pub(super) async fn notes_summary(
+    State(state): State<Arc<AppState>>,
+    caller: Caller,
+) -> Result<impl IntoResponse, ApiError> {
+    let access = access(&state, &caller)?;
+    let store = access.project.documents();
+    let seen = notes::read_seen(store, &access.user);
+    let mut threads = Vec::new();
+    for anchor in notes::anchors(store).map_err(notes_error)? {
+        let Some(thread) = notes::read(store, &anchor).map_err(notes_error)? else {
+            continue;
+        };
+        let summary = notes::summarize(
+            &anchor,
+            &thread,
+            &access.sight,
+            access.user.as_str(),
+            seen.get(&anchor.key()).copied().unwrap_or(0),
+        );
+        if summary.last_activity.is_some() {
+            threads.push(summary);
+        }
+    }
+    Ok(Json(SummaryView {
+        threads,
+        may: Abilities::of(&access),
+    }))
+}
+
+#[derive(serde::Deserialize, utoipa::IntoParams)]
+pub struct RecentQuery {
+    /// How many entries, newest first: 50 when left out, at most 500.
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// One entry of `GET /api/v1/notes/recent`, with the thread it is in.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(super) struct RecentEntry {
+    thread: String,
+    entry: EntryView,
+}
+
+/// `GET /api/v1/notes/recent`.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(super) struct RecentView {
+    /// Newest first.
+    entries: Vec<RecentEntry>,
+}
+
+/// The latest entries in every thread the caller may see, events included,
+/// newest first.
+#[utoipa::path(
+    get,
+    path = "/api/v1/notes/recent",
+    tag = "Notes",
+    params(RecentQuery),
+    responses((status = 200, description = "The entries.", body = RecentView)),
+    extensions(("x-ridal-needs" = json!(Needs::new(Who::Role(Role::Picker))))),
+)]
+pub(super) async fn recent_notes(
+    State(state): State<Arc<AppState>>,
+    caller: Caller,
+    Query(query): Query<RecentQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let access = access(&state, &caller)?;
+    let store = access.project.documents();
+    let limit = query.limit.unwrap_or(50).min(MAX_RECENT);
+    let mut entries = Vec::new();
+    for anchor in notes::anchors(store).map_err(notes_error)? {
+        let Some(thread) = notes::read(store, &anchor).map_err(notes_error)? else {
+            continue;
+        };
+        let key = anchor.key();
+        entries.extend(
+            thread
+                .entries
+                .into_iter()
+                .filter(|entry| access.sight.sees(entry))
+                .map(|entry| RecentEntry {
+                    thread: key.clone(),
+                    entry: entry.into(),
+                }),
+        );
+    }
+    // RFC 3339 in UTC with a fixed width sorts as text; the thread and id
+    // break ties so two calls agree on the order.
+    entries.sort_by(|a, b| {
+        (&b.entry.at, &b.thread, b.entry.id).cmp(&(&a.entry.at, &a.thread, a.entry.id))
+    });
+    entries.truncate(limit);
+    Ok(Json(RecentView { entries }))
+}

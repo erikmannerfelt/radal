@@ -7646,6 +7646,911 @@
         }
       }
     },
+    "/api/v1/projects/{key}/notes/recent": {
+      "parameters": [
+        {
+          "name": "key",
+          "in": "path",
+          "description": "The project's key. `ridal gui` serves its one project as `default`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "The latest entries in every thread the caller may see, events included,\nnewest first.",
+        "operationId": "recent_notes",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "How many entries, newest first: 50 when left out, at most 500.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`authentication_required`: sign in first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role is too low (`insufficient_role`), or the server is read-only (`read_only`), or the project is archived (`archived`), or an API token's grant is below it (`token_limit`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_a_project`: the server is serving files that are not a project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ridal-needs": {
+          "who": "picker"
+        }
+      }
+    },
+    "/api/v1/projects/{key}/notes/summary": {
+      "parameters": [
+        {
+          "name": "key",
+          "in": "path",
+          "description": "The project's key. `ridal gui` serves its one project as `default`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "Every thread at a glance: how many notes and open tasks, and whether\nsomeone else wrote something since the caller last read it.",
+        "operationId": "notes_summary",
+        "responses": {
+          "200": {
+            "description": "The threads.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`authentication_required`: sign in first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role is too low (`insufficient_role`), or the server is read-only (`read_only`), or the project is archived (`archived`), or an API token's grant is below it (`token_limit`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_a_project`: the server is serving files that are not a project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ridal-needs": {
+          "who": "picker"
+        }
+      }
+    },
+    "/api/v1/projects/{key}/notes/threads/{thread}": {
+      "parameters": [
+        {
+          "name": "key",
+          "in": "path",
+          "description": "The project's key. `ridal gui` serves its one project as `default`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "thread",
+          "in": "path",
+          "description": "A notes thread: `project`, `group:<id>` or `radargram:<id>`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "One thread: every entry, or for someone who may only post blind, their\nown posts. An empty thread is not an error.",
+        "operationId": "get_thread",
+        "responses": {
+          "200": {
+            "description": "The thread.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_thread`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`authentication_required`: sign in first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`notes_not_shared`: the caller's role does not read notes here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_a_project`: the server is serving files that are not a project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ridal-needs": {
+          "who": "picker"
+        }
+      },
+      "post": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "Post a note, a task or a reply. Someone who may not read notes posts\nblind: to a radargram, not as a reply, and sees only their own posts\nafterwards.",
+        "operationId": "post_entry",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The entry as saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_thread`, `empty_text`, `text_too_long`, `invalid_kind` or `invalid_parent`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`authentication_required`: sign in first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`notes_not_shared`: the caller may not read this thread, and a blind post goes only to a radargram.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such radargram or group, or no such parent entry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_a_project`: the server is serving files that are not a project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ridal-needs": {
+          "who": "picker"
+        }
+      }
+    },
+    "/api/v1/projects/{key}/notes/threads/{thread}/entries/{entry}": {
+      "parameters": [
+        {
+          "name": "key",
+          "in": "path",
+          "description": "The project's key. `ridal gui` serves its one project as `default`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "thread",
+          "in": "path",
+          "description": "A notes thread: `project`, `group:<id>` or `radargram:<id>`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "entry",
+          "in": "path",
+          "description": "An entry in a notes thread, by its id.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "delete": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "Delete a note or task. Its text is gone; a stub saying who deleted it\nstays, so its replies still read as replies. The author may, and an\n`admin` may delete anyone's.",
+        "operationId": "delete_entry",
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "400": {
+            "description": "`invalid_thread` or `not_deletable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`authentication_required`: sign in first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_yours`: someone else's entry, and the caller is not an `admin`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry the caller may see.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_a_project`: the server is serving files that are not a project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ridal-needs": {
+          "who": "picker",
+          "own": true
+        }
+      },
+      "patch": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "Change the text of one's own note or task. It is marked as edited.",
+        "operationId": "edit_entry",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The entry as saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_thread`, `empty_text`, `text_too_long` or `not_editable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`authentication_required`: sign in first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_yours`: someone else's entry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry the caller may see.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_a_project`: the server is serving files that are not a project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ridal-needs": {
+          "who": "picker",
+          "own": true
+        }
+      }
+    },
+    "/api/v1/projects/{key}/notes/threads/{thread}/entries/{entry}/convert": {
+      "parameters": [
+        {
+          "name": "key",
+          "in": "path",
+          "description": "The project's key. `ridal gui` serves its one project as `default`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "thread",
+          "in": "path",
+          "description": "A notes thread: `project`, `group:<id>` or `radargram:<id>`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "entry",
+          "in": "path",
+          "description": "An entry in a notes thread, by its id.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "Make a note a task, or a task a note. A resolved task that becomes a\nnote loses its resolution. The author may, and an `admin` may convert\nanyone's.",
+        "operationId": "convert_entry",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The entry as saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_thread`, `invalid_kind` or `not_convertible`: a reply, an event or a deleted entry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`authentication_required`: sign in first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_yours`: someone else's entry, and the caller is not an `admin`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry the caller may see.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_a_project`: the server is serving files that are not a project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ridal-needs": {
+          "who": "picker",
+          "own": true
+        }
+      }
+    },
+    "/api/v1/projects/{key}/notes/threads/{thread}/entries/{entry}/reopen": {
+      "parameters": [
+        {
+          "name": "key",
+          "in": "path",
+          "description": "The project's key. `ridal gui` serves its one project as `default`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "thread",
+          "in": "path",
+          "description": "A notes thread: `project`, `group:<id>` or `radargram:<id>`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "entry",
+          "in": "path",
+          "description": "An entry in a notes thread, by its id.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "Open a resolved task again. An `operator` may, and so may the task's\nauthor.",
+        "operationId": "reopen_entry",
+        "responses": {
+          "200": {
+            "description": "The task as saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_thread` or `not_a_task`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`authentication_required`: sign in first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role is too low (`insufficient_role`), or the server is read-only (`read_only`), or the project is archived (`archived`), or an API token's grant is below it (`token_limit`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry the caller may see.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_resolved`: it is already open.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ridal-needs": {
+          "who": "operator"
+        }
+      }
+    },
+    "/api/v1/projects/{key}/notes/threads/{thread}/entries/{entry}/resolve": {
+      "parameters": [
+        {
+          "name": "key",
+          "in": "path",
+          "description": "The project's key. `ridal gui` serves its one project as `default`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "thread",
+          "in": "path",
+          "description": "A notes thread: `project`, `group:<id>` or `radargram:<id>`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "entry",
+          "in": "path",
+          "description": "An entry in a notes thread, by its id.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "Mark a task done. Reversible: anyone who may resolve, and the author,\nmay reopen it, and both are recorded in the thread.",
+        "operationId": "resolve_entry",
+        "responses": {
+          "200": {
+            "description": "The task as saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_thread` or `not_a_task`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`authentication_required`: sign in first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role is too low (`insufficient_role`), or the server is read-only (`read_only`), or the project is archived (`archived`), or an API token's grant is below it (`token_limit`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`already_resolved`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ridal-needs": {
+          "who": "operator"
+        }
+      }
+    },
+    "/api/v1/projects/{key}/notes/threads/{thread}/seen": {
+      "parameters": [
+        {
+          "name": "key",
+          "in": "path",
+          "description": "The project's key. `ridal gui` serves its one project as `default`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "thread",
+          "in": "path",
+          "description": "A notes thread: `project`, `group:<id>` or `radargram:<id>`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "Record that the caller has read a thread up to an entry, which clears\nits unread marker.",
+        "operationId": "mark_seen",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What is now read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeenView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_thread`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`authentication_required`: sign in first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role is too low (`insufficient_role`), or the server is read-only (`read_only`), or the project is archived (`archived`), or an API token's grant is below it (`token_limit`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_a_project`: the server is serving files that are not a project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ridal-needs": {
+          "who": "picker"
+        }
+      }
+    },
     "/api/v1/projects/{key}/preferences": {
       "parameters": [
         {
@@ -10973,6 +11878,44 @@
   },
   "components": {
     "schemas": {
+      "Abilities": {
+        "type": "object",
+        "description": "What the caller may do in a thread, for the page to offer only that.",
+        "required": [
+          "read",
+          "post",
+          "blind",
+          "resolve",
+          "moderate",
+          "read_role"
+        ],
+        "properties": {
+          "read": {
+            "type": "boolean",
+            "description": "Whether they read notes, rather than only their own blind posts."
+          },
+          "post": {
+            "type": "boolean",
+            "description": "Whether they may post notes, tasks and replies."
+          },
+          "blind": {
+            "type": "boolean",
+            "description": "Whether they may post blind: top-level, to a radargram, without\nreading the thread."
+          },
+          "resolve": {
+            "type": "boolean",
+            "description": "Whether they may resolve and reopen anyone's task."
+          },
+          "moderate": {
+            "type": "boolean",
+            "description": "Whether they may delete and convert anyone's entry."
+          },
+          "read_role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "The role that reads notes in this project."
+          }
+        }
+      },
       "AccessBody": {
         "type": "object",
         "description": "The body of `PUT /api/v1/projects/{key}/access`. A field left out is not\nchanged.",
@@ -10990,6 +11933,13 @@
               "null"
             ],
             "description": "What someone not signed in may download."
+          },
+          "notes_read_role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The role that reads notes (#587): `viewer`, `picker` or `operator`."
           }
         }
       },
@@ -10998,7 +11948,8 @@
         "description": "`PUT /api/v1/projects/{key}/access`: the access policy as saved.",
         "required": [
           "require_auth_to_read",
-          "anonymous_download"
+          "anonymous_download",
+          "notes_read_role"
         ],
         "properties": {
           "require_auth_to_read": {
@@ -11006,6 +11957,10 @@
           },
           "anonymous_download": {
             "$ref": "#/components/schemas/DownloadScope"
+          },
+          "notes_read_role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "The role that reads notes (#587)."
           }
         }
       },
@@ -12458,6 +13413,19 @@
         },
         "additionalProperties": {}
       },
+      "ConvertBody": {
+        "type": "object",
+        "description": "The body of `POST …/entries/{entry}/convert`.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/Kind",
+            "description": "`note` or `task`."
+          }
+        }
+      },
       "Coordinates": {
         "type": "object",
         "description": "Coordinate semantics and mappings (SPEC §7).",
@@ -13509,6 +14477,19 @@
           }
         }
       },
+      "EditBody": {
+        "type": "object",
+        "description": "The body of `PATCH /api/v1/notes/threads/{thread}/entries/{entry}`.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The new text: Markdown, at most 10 000 characters."
+          }
+        }
+      },
       "EffectiveProperties": {
         "type": "object",
         "description": "A radargram's metadata as the catalog shows it.",
@@ -13568,6 +14549,107 @@
           }
         }
       },
+      "EntryView": {
+        "type": "object",
+        "description": "One entry of a thread, as the API answers with it: every field present,\n`null` where the entry has none.",
+        "required": [
+          "id",
+          "at",
+          "by",
+          "kind",
+          "parent",
+          "text",
+          "revision",
+          "blind",
+          "edited_at",
+          "resolved",
+          "deleted",
+          "event"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unique within the thread, and increasing.",
+            "minimum": 0
+          },
+          "at": {
+            "type": "string",
+            "description": "When it was written. RFC 3339, UTC."
+          },
+          "by": {
+            "type": "string",
+            "description": "The account that wrote it, or did what an event records."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
+          },
+          "parent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The top-level note or task this replies to.",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string",
+            "description": "Markdown. Empty for an event, and for an entry that was deleted."
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a radargram's thread, the radargram's revision when it was\nwritten."
+          },
+          "blind": {
+            "type": "boolean",
+            "description": "Posted by someone who may not read the thread."
+          },
+          "edited_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When its text was last changed."
+          },
+          "resolved": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Stamp",
+                "description": "For a task, who resolved it; `null` while it is open."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deleted": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Stamp",
+                "description": "Who deleted it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "event": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Event",
+                "description": "For an event, what happened."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "description": "The body of every API error: `{\"error\": {\"code\", \"message\"}}`.",
@@ -13597,6 +14679,78 @@
             "description": "For a person to read. The wording may change between releases."
           }
         }
+      },
+      "Event": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The task `entry` was resolved.",
+            "required": [
+              "entry",
+              "type"
+            ],
+            "properties": {
+              "entry": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "resolved"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The task `entry` was reopened.",
+            "required": [
+              "entry",
+              "type"
+            ],
+            "properties": {
+              "entry": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "reopened"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The entry `entry` became a note or a task.",
+            "required": [
+              "entry",
+              "to",
+              "type"
+            ],
+            "properties": {
+              "entry": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "to": {
+                "$ref": "#/components/schemas/Kind"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "converted"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What an event records."
       },
       "ExclusivityGroup": {
         "type": "object",
@@ -15723,6 +16877,7 @@
           "members",
           "require_auth_to_read",
           "anonymous_download",
+          "notes_read_role",
           "configured",
           "has_admin",
           "roles",
@@ -15742,6 +16897,10 @@
           "anonymous_download": {
             "$ref": "#/components/schemas/DownloadScope",
             "description": "What someone not signed in may download."
+          },
+          "notes_read_role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "The role that reads notes (#587)."
           },
           "configured": {
             "type": "boolean",
@@ -16996,6 +18155,39 @@
         },
         "description": "A GeoJSON position: `[x, y]` in index space (SPEC §7.1), trace index then sample index. Further elements are kept.",
         "minItems": 2
+      },
+      "PostBody": {
+        "type": "object",
+        "description": "The body of `POST /api/v1/notes/threads/{thread}`.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Markdown, at most 10 000 characters."
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Kind",
+                "description": "`note` or `task`; `note` when left out. A reply is always a note."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The top-level note or task this replies to.",
+            "minimum": 0
+          }
+        }
       },
       "PreferencesBody": {
         "type": "object",
@@ -18358,6 +19550,38 @@
           }
         }
       },
+      "RecentEntry": {
+        "type": "object",
+        "description": "One entry of `GET /api/v1/notes/recent`, with the thread it is in.",
+        "required": [
+          "thread",
+          "entry"
+        ],
+        "properties": {
+          "thread": {
+            "type": "string"
+          },
+          "entry": {
+            "$ref": "#/components/schemas/EntryView"
+          }
+        }
+      },
+      "RecentView": {
+        "type": "object",
+        "description": "`GET /api/v1/notes/recent`.",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecentEntry"
+            },
+            "description": "Newest first."
+          }
+        }
+      },
       "RecordingFiles": {
         "type": "object",
         "description": "One recording as the request names it.",
@@ -19233,6 +20457,40 @@
         ],
         "description": "Who may see and edit a derived item."
       },
+      "SeenBody": {
+        "type": "object",
+        "description": "The body of `PUT /api/v1/notes/threads/{thread}/seen`.",
+        "required": [
+          "entry"
+        ],
+        "properties": {
+          "entry": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The last entry read, by id.",
+            "minimum": 0
+          }
+        }
+      },
+      "SeenView": {
+        "type": "object",
+        "description": "`PUT /api/v1/notes/threads/{thread}/seen`.",
+        "required": [
+          "thread",
+          "seen"
+        ],
+        "properties": {
+          "thread": {
+            "type": "string"
+          },
+          "seen": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The last entry read, by id. Never lower than it was: a tab opened\nearlier does not mark newer entries unread again.",
+            "minimum": 0
+          }
+        }
+      },
       "SettingsUpdate": {
         "type": "object",
         "description": "The body of `PUT /api/v1/settings`. Every field is optional: absent\nleaves the setting alone, and `null` clears it, restoring the built-in\ndefault.",
@@ -19853,6 +21111,24 @@
           }
         }
       },
+      "Stamp": {
+        "type": "object",
+        "description": "Who did something, and when.",
+        "required": [
+          "by",
+          "at"
+        ],
+        "properties": {
+          "by": {
+            "type": "string",
+            "description": "The account."
+          },
+          "at": {
+            "type": "string",
+            "description": "RFC 3339, UTC."
+          }
+        }
+      },
       "StatusList": {
         "type": "object",
         "required": [
@@ -19908,6 +21184,95 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "Summary": {
+        "type": "object",
+        "description": "One thread at a glance, as one person sees it.",
+        "required": [
+          "thread",
+          "notes",
+          "open_tasks",
+          "unread",
+          "last_activity"
+        ],
+        "properties": {
+          "thread": {
+            "type": "string",
+            "description": "The thread, as [`Anchor::key`] names it."
+          },
+          "notes": {
+            "type": "integer",
+            "description": "Notes and tasks still there, replies included.",
+            "minimum": 0
+          },
+          "open_tasks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unread": {
+            "type": "boolean",
+            "description": "Whether someone else said something after what they last read.\nEvents never make a thread unread: a batch reprocessing must not\nlight up the whole catalog."
+          },
+          "last_activity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When anything in it last happened, events included."
+          }
+        }
+      },
+      "SummaryView": {
+        "type": "object",
+        "description": "`GET /api/v1/notes/summary`.",
+        "required": [
+          "threads",
+          "may"
+        ],
+        "properties": {
+          "threads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Summary"
+            },
+            "description": "Every thread with something the caller may see in it."
+          },
+          "may": {
+            "$ref": "#/components/schemas/Abilities"
+          }
+        }
+      },
+      "ThreadView": {
+        "type": "object",
+        "description": "`GET /api/v1/notes/threads/{thread}`.",
+        "required": [
+          "thread",
+          "entries",
+          "seen",
+          "may"
+        ],
+        "properties": {
+          "thread": {
+            "type": "string",
+            "description": "The thread, as `project`, `group:<id>` or `radargram:<id>`."
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntryView"
+            },
+            "description": "Its entries the caller may see, oldest first."
+          },
+          "seen": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The last entry the caller has read, by id.",
+            "minimum": 0
+          },
+          "may": {
+            "$ref": "#/components/schemas/Abilities"
           }
         }
       },

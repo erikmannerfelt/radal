@@ -1217,6 +1217,21 @@ pub(super) fn project_api() -> OpenApiRouter<std::sync::Arc<AppState>> {
             super::interp_routes::get_settings,
             super::interp_routes::put_settings
         ))
+        // Notes (#587).
+        .routes(routes!(super::notes_routes::notes_summary))
+        .routes(routes!(super::notes_routes::recent_notes))
+        .routes(routes!(
+            super::notes_routes::get_thread,
+            super::notes_routes::post_entry
+        ))
+        .routes(routes!(super::notes_routes::mark_seen))
+        .routes(routes!(
+            super::notes_routes::edit_entry,
+            super::notes_routes::delete_entry
+        ))
+        .routes(routes!(super::notes_routes::convert_entry))
+        .routes(routes!(super::notes_routes::resolve_entry))
+        .routes(routes!(super::notes_routes::reopen_entry))
         // Radargrams.
         .routes(routes!(
             super::routes::list_datasets,

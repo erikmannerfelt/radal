@@ -20,6 +20,11 @@ my_survey/
       derived.json                derived items
     preferences/
       <user>.json                 one person's display preferences
+    notes/
+      project.json                notes and tasks on the project
+      groups/<group>.json         ... on one group
+      radargrams/<radargram_id>.json  ... on one radargram
+      seen/<user>.json            how far each person has read each thread
     processing/
       profiles/<profile>.json     a processing profile, every version of it
       assignments.json            which radargram uses which profile
@@ -42,7 +47,9 @@ my_survey/
       tracks/<key>.json           each radargram's track, kept across restarts
 ```
 
-Several of these only appear once they are needed. `users.json` is written
+Several of these only appear once they are needed. A notes thread is
+written when someone first posts to it; each is a JSON document of entries,
+oldest first, which the {doc}`HTTP API <http-api>` describes. `users.json` is written
 when the project gets its first member in a [site](../deploy/sites); `ridal
 gui` never writes it, and ignores it when it is there.
 
