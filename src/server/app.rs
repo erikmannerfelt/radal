@@ -1188,6 +1188,7 @@ pub fn static_router() -> Router {
         .route("/static/picker.js", get(super::assets::picker_js))
         .route("/static/panel.js", get(super::assets::panel_js))
         .route("/static/figure.js", get(super::assets::figure_js))
+        .route("/static/notes.js", get(super::assets::notes_js))
         .route(
             "/static/profile_editor.js",
             get(super::assets::profile_editor_js),

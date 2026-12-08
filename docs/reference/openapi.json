@@ -14900,6 +14900,7 @@
           "kind",
           "parent",
           "text",
+          "html",
           "revision",
           "blind",
           "edited_at",
@@ -14940,6 +14941,10 @@
           "text": {
             "type": "string",
             "description": "Markdown. Empty for an event, and for an entry that was deleted."
+          },
+          "html": {
+            "type": "string",
+            "description": "`text` rendered from Markdown to HTML, with raw HTML in it escaped\nand unsafe link targets removed, as the project description is."
           },
           "revision": {
             "type": [
@@ -21679,6 +21684,7 @@
           "thread",
           "entries",
           "seen",
+          "you",
           "may"
         ],
         "properties": {
@@ -21698,6 +21704,10 @@
             "format": "int64",
             "description": "The last entry the caller has read, by id.",
             "minimum": 0
+          },
+          "you": {
+            "type": "string",
+            "description": "The caller's account, which their own entries name."
           },
           "may": {
             "$ref": "#/components/schemas/Abilities"

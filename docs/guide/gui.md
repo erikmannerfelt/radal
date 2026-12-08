@@ -171,6 +171,35 @@ What each account may download is decided by its download scope (see
 radargram, and **Process…** processes it again from its raw data (see
 {doc}`processing`). Picks follow to the new version in both cases.
 
+### Notes
+
+The **Notes** box beside the title holds what the team has said about the
+radargram: notes, tasks such as "this needs more gain", and replies to
+either. Tick **As a task** to post one that someone can resolve. Resolving
+greys a task out rather than closing it, and anyone who may resolve it, or
+its author, can reopen it. Each change to a task is written into the thread,
+and so is each new revision of the radargram, so a note written before a
+reprocessing is marked as being about an earlier revision. Several
+reprocessings in a row with nothing said between them are shown as one line,
+which opens to list them.
+
+Text is Markdown. **Ctrl+Enter** posts, and what you are writing is kept if
+you leave the page. A thread is read again every 30 seconds while the box is
+open, and a **New** label marks what someone else wrote since you last
+looked.
+
+Who reads notes is a project setting (see {doc}`../deploy/accounts`). By
+default only operators and administrators do. A picker who does not read
+them sees **Flag a problem** instead: what they post is seen by the people
+who read notes, and they see their own posts and whether each was resolved,
+but not the replies.
+
+In the catalog, a radargram with notes shows how many, or how many tasks are
+open, with a dot for something new. Each group and the project have threads
+of their own under **Notes**. The project's also has **Recent**, the latest
+in every thread, and for an administrator **Archived**, the notes of removed
+radargrams, which can be restored once the radargram is back.
+
 ## Other pages
 
 **Layers**

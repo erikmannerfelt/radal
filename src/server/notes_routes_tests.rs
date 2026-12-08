@@ -845,3 +845,44 @@ async fn a_group_with_no_radargrams_left_keeps_its_notes_as_orphaned() {
         ["The 2022 campaign"]
     );
 }
+
+#[tokio::test]
+#[serial_test::serial(netcdf)]
+async fn the_pages_offer_notes_only_to_someone_signed_in() {
+    let (_dir, app) = app(AccessOptions::default());
+    let [admin, ..] = sessions(&app).await;
+    put(
+        &app,
+        "/api/v1/datasets/line-01/properties",
+        &json!({"grouping": "group", "group_id": "grp"}),
+        Some(&admin),
+    )
+    .await;
+
+    let viewer = get(&app, "/view/line-01", Some(&admin)).await;
+    assert_eq!(viewer.status, StatusCode::OK, "{}", viewer.text);
+    assert!(viewer
+        .text
+        .contains(r#"data-notes-thread="radargram:line-01""#));
+    assert!(viewer.text.contains("/static/notes.js"));
+    let catalog = get(&app, "/", Some(&admin)).await;
+    assert_eq!(catalog.status, StatusCode::OK, "{}", catalog.text);
+    for expected in [
+        r#"data-notes-open="project""#,
+        r#"data-notes-open="group:grp""#,
+        r#"data-notes-badge="radargram:line-01""#,
+        "/static/notes.js",
+    ] {
+        assert!(catalog.text.contains(expected), "{expected}");
+    }
+    let settings = get(&app, "/settings", Some(&admin)).await;
+    assert!(settings.text.contains(r#"id="notes-read-role""#));
+
+    // Nobody signed in: no box, no buttons, no script asking for them.
+    let anonymous = get(&app, "/view/line-01", None).await;
+    assert_eq!(anonymous.status, StatusCode::OK, "{}", anonymous.text);
+    assert!(!anonymous.text.contains("notes-box"));
+    let anonymous = get(&app, "/", None).await;
+    assert!(!anonymous.text.contains("data-notes-open"));
+    assert!(!anonymous.text.contains("/static/notes.js"));
+}

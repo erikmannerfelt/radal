@@ -4224,3 +4224,288 @@ pre.steps-highlight {
 #profile-dialog [hidden] {
   display: none !important;
 }
+
+/* Notes (#587). The viewer's box sits beside the title and its controls,
+   in the room the row of buttons leaves, and drops below them when there
+   is none. Resolved tasks only go grey: anyone who may resolve may reopen,
+   so resolving is a mark, not an end. */
+.viewer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2) var(--space-4);
+}
+
+.viewer-head-main {
+  flex: 1 1 32rem;
+  min-width: 0;
+}
+
+.notes-box {
+  flex: 0 1 26rem;
+  min-width: min(100%, 18rem);
+  max-width: 100%;
+  box-sizing: border-box;
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--text-sm);
+}
+
+.notes-box-open {
+  flex-basis: 32rem;
+}
+
+.notes-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.notes-glance {
+  min-width: 0;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.notes-latest {
+  font-style: italic;
+}
+
+.notes-body {
+  margin-top: var(--space-2);
+}
+
+/* The page's buttons are styled by where they sit; these sit in the notes,
+   and look like the group headings' own. */
+.notes-open,
+.notes-box button,
+.notes-dialog button {
+  cursor: pointer;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: inherit;
+}
+
+.notes-open:hover,
+.notes-box button:hover,
+.notes-dialog button:hover {
+  border-color: var(--color-accent);
+}
+
+.notes-box button.notes-action,
+.notes-dialog button.notes-action {
+  padding: 0 var(--space-2);
+  font-size: 0.75rem;
+  font-weight: normal;
+}
+
+.notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 16rem;
+  overflow-y: auto;
+  padding-right: var(--space-1);
+}
+
+.note {
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid var(--color-border-strong);
+  background: var(--color-surface);
+}
+
+.note-task {
+  border-left-color: var(--color-warning-border);
+}
+
+.note-resolved {
+  border-left-color: var(--color-border);
+  opacity: 0.7;
+}
+
+.note-new {
+  border-left-color: var(--color-accent);
+}
+
+.note-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.note-body {
+  overflow-wrap: anywhere;
+}
+
+.note-body p {
+  margin: var(--space-1) 0;
+}
+
+.note-tag {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.note-tag-open {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+}
+
+.note-tag-new {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-surface);
+}
+
+.note-tag-quiet {
+  border-style: dashed;
+}
+
+.note-replies {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0 var(--space-4);
+}
+
+.note-deleted {
+  margin: var(--space-1) 0;
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.notes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.notes-event {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+}
+
+.notes-run summary {
+  cursor: pointer;
+}
+
+.notes-run ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}
+
+.notes-time {
+  color: var(--color-text-muted);
+}
+
+.notes-filter {
+  font-size: 0.8rem;
+}
+
+.notes-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+.notes-composer p {
+  margin: 0;
+}
+
+.notes-text {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+}
+
+.notes-composer-row,
+.notes-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.notes-badge {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.card-heading .notes-badge {
+  margin-left: auto;
+}
+
+.notes-badge-tasks {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+}
+
+.notes-badge-unread::before {
+  content: "";
+  display: inline-block;
+  width: 0.5em;
+  height: 0.5em;
+  margin-right: 0.3em;
+  border-radius: 50%;
+  background: var(--color-accent);
+  vertical-align: middle;
+}
+
+.notes-dialog {
+  width: min(44rem, 92vw);
+}
+
+.notes-dialog .notes-list {
+  max-height: 50vh;
+}
+
+.notes-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+
+.notes-tab[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  font-weight: 600;
+}
+
+.notes-recent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.notes-close {
+  margin-top: var(--space-3);
+}

@@ -179,6 +179,9 @@ pub(super) struct EntryView {
     parent: Option<u64>,
     /// Markdown. Empty for an event, and for an entry that was deleted.
     text: String,
+    /// `text` rendered from Markdown to HTML, with raw HTML in it escaped
+    /// and unsafe link targets removed, as the project description is.
+    html: String,
     /// For a radargram's thread, the radargram's revision when it was
     /// written.
     #[schema(required = true)]
@@ -207,6 +210,11 @@ impl From<Entry> for EntryView {
             by: (!entry.by.is_empty()).then_some(entry.by),
             kind: entry.kind,
             parent: entry.parent,
+            html: if entry.text.is_empty() {
+                String::new()
+            } else {
+                super::markdown::render(&entry.text)
+            },
             text: entry.text,
             revision: entry.revision,
             blind: entry.blind,
@@ -258,6 +266,8 @@ pub(super) struct ThreadView {
     entries: Vec<EntryView>,
     /// The last entry the caller has read, by id.
     seen: u64,
+    /// The caller's account, which their own entries name.
+    you: String,
     may: Abilities,
 }
 
@@ -299,6 +309,7 @@ pub(super) async fn get_thread(
         thread: anchor.key(),
         entries,
         seen,
+        you: access.user.as_str().to_string(),
         may: Abilities::of(&access),
     }))
 }
