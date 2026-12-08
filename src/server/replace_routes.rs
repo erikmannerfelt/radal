@@ -70,7 +70,7 @@ use crate::interp::source::{AxisDeclarations, RevisionDeclarations};
 use crate::io::RidalNetcdfKind;
 use crate::project::revisions::{self, ledger};
 use crate::project::roles::Role;
-use crate::project::{audit, interpretations, Project};
+use crate::project::{audit, interpretations, notes, Project};
 
 /// Where a staged replacement waits between the two requests, under the
 /// project's data directory (#187).
@@ -988,6 +988,19 @@ pub async fn commit_replacement(
         );
     }) {
         eprintln!("Warning: could not record the supersession: {e}");
+    }
+    // Before the rediscovery, which would otherwise find the revision
+    // unrecorded and record it as nobody's (#587).
+    if let Err(e) = notes::record_revision(
+        project.documents(),
+        &radargram,
+        Some(from_revision.as_str()),
+        to_revision.as_str(),
+        notes::Arrival::Replaced,
+        caller.display_name(),
+        &notes::now(),
+    ) {
+        eprintln!("Warning: could not record the new revision of '{radargram}' in its notes: {e}");
     }
 
     state.rediscover().or_internal("rediscover_failed")?;

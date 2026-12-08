@@ -591,6 +591,36 @@ fn task() -> Vec<Step> {
     }]
 }
 
+/// [`RADARGRAM`] removed with a note on it, so its thread is archived, and
+/// `{archive}` naming that archive.
+fn archived_notes() -> Vec<Step> {
+    let mut steps = note();
+    steps.push(send(
+        "DELETE",
+        "/api/v1/projects/{key}/datasets/{radargram_id}",
+        |_, _| Payload::None,
+    ));
+    steps.push(Step::Send {
+        method: "GET",
+        path: "/api/v1/projects/{key}/notes/archive",
+        body: |_, _| Payload::None,
+        bind: Some(("archive", "archived.0.removal")),
+        by_admin: false,
+    });
+    steps
+}
+
+/// The same, with [`RADARGRAM`] added again for the notes to go back on.
+fn archived_notes_readded() -> Vec<Step> {
+    let mut steps = archived_notes();
+    steps.push(send(
+        "POST",
+        "/api/v1/projects/{key}/datasets?filename=again.nc",
+        revision,
+    ));
+    steps
+}
+
 /// That task, resolved.
 fn resolved_task() -> Vec<Step> {
     let mut steps = task();
@@ -618,6 +648,9 @@ const CASES: &[Case] = &[
         .body(|_, _| Payload::Json(json!({"kind": "task"}))),
     Case::new("resolve_entry").setup(task),
     Case::new("reopen_entry").setup(resolved_task),
+    Case::new("notes_archive"),
+    Case::new("archived_thread").setup(archived_notes),
+    Case::new("restore_archived_thread").setup(archived_notes_readded),
     // Server.
     Case::new("health"),
     Case::new("openapi_json"),

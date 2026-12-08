@@ -91,10 +91,11 @@ to viewers as well.
 | Reads notes, and is a `viewer` | Read only. |
 | Does not read notes, and is a `picker` or `operator` | Post *blind*: a note or task on a radargram that the people who read notes see. Afterwards they see their own posts and whether each was resolved, but not the replies, so the others can discuss it before answering. |
 | `operator` | Resolve anyone's task, and reopen it. The author of a task may reopen it too. |
-| `admin` | Delete or convert anyone's entry. Nobody edits someone else's words. |
+| `admin` | Delete or convert anyone's entry, and restore the notes of a removed radargram once it is added again. Nobody edits someone else's words. |
 
 Resolving, reopening and converting are written into the thread, with who
-did it and when. A deleted entry leaves a line saying who deleted it, so the
+did it and when, and so is each new revision of a radargram, so a note
+written before a reprocessing reads as one. A deleted entry leaves a line saying who deleted it, so the
 replies under it still make sense. Notes need an account: someone who is not
 signed in never sees them, even in a project anyone can read.
 

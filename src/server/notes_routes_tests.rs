@@ -12,6 +12,7 @@ use super::access_tests::{
     activated, delete, get, new_site, post, put, radargrams, site_router, write_people, UserSet,
 };
 use super::app::AccessOptions;
+use super::interp_routes_tests::{write_test_nc_with_axes, write_test_nc_with_axes_at};
 use super::test_support::{password_hash, sign_in, write_test_nc, Response};
 use crate::project::roles::{DownloadScope, Role};
 
@@ -21,7 +22,7 @@ const THREAD: &str = "/api/v1/notes/threads/radargram:line-01";
 /// a second operator `op2`, `picker`, a second picker `pick2`, `viewer`.
 fn app(access: AccessOptions) -> (tempfile::TempDir, Router) {
     let dir = new_site();
-    write_test_nc(&radargrams(dir.path()).join("line-01.nc"), "line-01");
+    write_test_nc_with_axes(&radargrams(dir.path()).join("line-01.nc"), "line-01", None);
     let hash = password_hash();
     let all = DownloadScope::All;
     write_people(
@@ -526,4 +527,321 @@ async fn ridal_gui_is_one_person_talking_to_themselves() {
     let thread = get(&app, uri, None).await;
     assert_eq!(thread.body["may"]["read"], true);
     assert_eq!(thread.body["may"]["moderate"], false);
+}
+
+/// A radargram called `id` processed at `at`, as an upload's bytes: a
+/// different `at` is a different revision.
+fn radargram_bytes(id: &str, at: &str) -> Vec<u8> {
+    let staging = tempfile::tempdir().unwrap();
+    let path = staging.path().join("upload.nc");
+    write_test_nc_with_axes_at(&path, id, None, at);
+    std::fs::read(&path).unwrap()
+}
+
+/// The events of a thread as `(by, type, how)`.
+fn events(thread: &Response) -> Vec<(Value, Value, Value)> {
+    thread.body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["kind"] == "event")
+        .map(|entry| {
+            (
+                entry["by"].clone(),
+                entry["event"]["type"].clone(),
+                entry["event"]["how"].clone(),
+            )
+        })
+        .collect()
+}
+
+async fn replace(app: &Router, id: &str, bytes: Vec<u8>, session: &str) -> Response {
+    let staged = super::access_tests::post_bytes(
+        app,
+        &format!("/api/v1/datasets/{id}/replace"),
+        bytes,
+        Some(session),
+    )
+    .await;
+    assert_eq!(staged.status, StatusCode::OK, "{}", staged.text);
+    let token = staged.body["token"].as_str().unwrap();
+    post(
+        app,
+        &format!("/api/v1/datasets/{id}/replace/{token}"),
+        &json!({}),
+        Some(session),
+    )
+    .await
+}
+
+#[tokio::test]
+#[serial_test::serial(netcdf)]
+async fn every_new_revision_is_recorded_once_with_who_made_it() {
+    let (dir, app) = app(AccessOptions::default());
+    let [admin, ..] = sessions(&app).await;
+    let thread = "/api/v1/notes/threads/radargram:line-02";
+
+    let added = super::access_tests::post_bytes(
+        &app,
+        "/api/v1/datasets?filename=line-02.nc",
+        radargram_bytes("line-02", "2026-01-01T00:00:00Z"),
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.text);
+    let first = get(&app, thread, Some(&admin)).await;
+    assert_eq!(
+        events(&first),
+        [(json!("admin"), json!("revised"), json!("added"))]
+    );
+    assert!(first.body["entries"][0]["event"]["from"].is_null());
+    let first_revision = first.body["entries"][0]["event"]["to"].clone();
+
+    let replaced = replace(
+        &app,
+        "line-02",
+        radargram_bytes("line-02", "2026-02-01T00:00:00Z"),
+        &admin,
+    )
+    .await;
+    assert_eq!(replaced.status, StatusCode::OK, "{}", replaced.text);
+    let second = get(&app, thread, Some(&admin)).await;
+    // Once: discovery, which ran after the replacement, did not record it
+    // again as nobody's.
+    assert_eq!(
+        events(&second),
+        [
+            (json!("admin"), json!("revised"), json!("added")),
+            (json!("admin"), json!("revised"), json!("replaced")),
+        ]
+    );
+    let event = &second.body["entries"][1]["event"];
+    assert_eq!(event["from"], first_revision);
+    assert_eq!(event["to"], replaced.body["to_revision"]);
+
+    // A file written on the command line while the server is down is
+    // noticed when it starts, and named as nobody's.
+    write_test_nc_with_axes_at(
+        &radargrams(dir.path()).join("line-02.nc"),
+        "line-02",
+        None,
+        "2026-03-01T00:00:00Z",
+    );
+    let restarted = site_router(dir.path(), AccessOptions::default());
+    let admin = sign_in(&restarted, "admin").await;
+    let third = get(&restarted, thread, Some(&admin)).await;
+    let found = events(&third);
+    assert_eq!(found.len(), 3, "{}", third.text);
+    assert_eq!(
+        found[2],
+        (Value::Null, json!("revised"), json!("discovered"))
+    );
+    assert_eq!(
+        third.body["entries"][2]["event"]["from"],
+        replaced.body["to_revision"]
+    );
+
+    // And a second start finds nothing new.
+    let again = site_router(dir.path(), AccessOptions::default());
+    let admin = sign_in(&again, "admin").await;
+    assert_eq!(events(&get(&again, thread, Some(&admin)).await).len(), 3);
+}
+
+#[tokio::test]
+#[serial_test::serial(netcdf)]
+async fn a_removed_radargrams_notes_are_archived_and_restored_only_on_request() {
+    let (_dir, app) = app(AccessOptions::default());
+    let [admin, operator, ..] = sessions(&app).await;
+    say(
+        &app,
+        THREAD,
+        json!({"text": "Check the DEM", "kind": "task"}),
+        &operator,
+    )
+    .await;
+
+    let removed = delete(&app, "/api/v1/datasets/line-01", Some(&admin)).await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.text);
+    let gone = get(&app, THREAD, Some(&operator)).await;
+    assert!(
+        gone.body["entries"].as_array().unwrap().is_empty(),
+        "{}",
+        gone.text
+    );
+
+    // Only an administrator sees the archive.
+    let refused = get(&app, "/api/v1/notes/archive", Some(&operator)).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    let archive = get(&app, "/api/v1/notes/archive", Some(&admin)).await;
+    assert_eq!(archive.status, StatusCode::OK, "{}", archive.text);
+    let listed = &archive.body["archived"][0];
+    assert_eq!(listed["radargram_id"], "line-01");
+    assert_eq!(
+        (listed["notes"].clone(), listed["open_tasks"].clone()),
+        (json!(1), json!(1))
+    );
+    let removal = listed["removal"].as_str().unwrap().to_string();
+    let archived_uri = format!("/api/v1/notes/archive/line-01/{removal}");
+    let archived = get(&app, &archived_uri, Some(&admin)).await;
+    assert_eq!(archived.status, StatusCode::OK, "{}", archived.text);
+    assert_eq!(
+        events(&archived).last().unwrap(),
+        &(json!("admin"), json!("removed"), Value::Null)
+    );
+
+    // Nothing to restore onto until the radargram is back.
+    let restore = format!("{archived_uri}/restore");
+    let early = post(&app, &restore, &json!({}), Some(&admin)).await;
+    assert_eq!(early.status, StatusCode::NOT_FOUND, "{}", early.text);
+    assert_eq!(early.body["error"]["code"], "no_such_radargram");
+
+    // A file added again under the id starts a thread of its own.
+    let added = super::access_tests::post_bytes(
+        &app,
+        "/api/v1/datasets?filename=line-01.nc",
+        radargram_bytes("line-01", "2026-05-01T00:00:00Z"),
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.text);
+    let fresh = get(&app, THREAD, Some(&operator)).await;
+    assert!(texts(&fresh).is_empty(), "{}", fresh.text);
+
+    let restored = post(&app, &restore, &json!({}), Some(&admin)).await;
+    assert_eq!(restored.status, StatusCode::NO_CONTENT, "{}", restored.text);
+    let back = get(&app, THREAD, Some(&operator)).await;
+    assert_eq!(texts(&back), ["Check the DEM"]);
+    let kinds: Vec<_> = events(&back).into_iter().map(|(_, kind, _)| kind).collect();
+    assert_eq!(
+        kinds,
+        [json!("removed"), json!("revised"), json!("restored")]
+    );
+    let ids: Vec<u64> = back.body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_u64().unwrap())
+        .collect();
+    assert!(ids.windows(2).all(|pair| pair[0] < pair[1]), "{ids:?}");
+    let empty = get(&app, "/api/v1/notes/archive", Some(&admin)).await;
+    assert!(empty.body["archived"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+#[serial_test::serial(netcdf)]
+async fn a_rename_moves_the_thread_and_everyones_place_in_it() {
+    let (_dir, app) = app(AccessOptions::default());
+    let [admin, operator, ..] = sessions(&app).await;
+    say(
+        &app,
+        THREAD,
+        json!({"text": "Odd feature at trace 20"}),
+        &admin,
+    )
+    .await;
+    let seen = put(
+        &app,
+        &format!("{THREAD}/seen"),
+        &json!({"entry": 99}),
+        Some(&operator),
+    )
+    .await;
+    assert_eq!(seen.status, StatusCode::OK, "{}", seen.text);
+
+    let copied = post(
+        &app,
+        "/api/v1/datasets/line-01/copy",
+        &json!({"to": "line-one"}),
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(copied.status, StatusCode::CREATED, "{}", copied.text);
+    let moved = post(
+        &app,
+        "/api/v1/datasets/line-01/transfer",
+        &json!({"to": "line-one", "remove_source": true}),
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.text);
+
+    let renamed = get(
+        &app,
+        "/api/v1/notes/threads/radargram:line-one",
+        Some(&operator),
+    )
+    .await;
+    assert_eq!(texts(&renamed), ["Odd feature at trace 20"]);
+    let last = renamed.body["entries"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(last["event"], json!({"type": "renamed", "from": "line-01"}));
+    // Not archived: it moved.
+    let archive = get(&app, "/api/v1/notes/archive", Some(&admin)).await;
+    assert!(
+        archive.body["archived"].as_array().unwrap().is_empty(),
+        "{}",
+        archive.text
+    );
+
+    let summary = get(&app, "/api/v1/notes/summary", Some(&operator)).await;
+    let threads = summary.body["threads"].as_array().unwrap();
+    let line_one = threads
+        .iter()
+        .find(|thread| thread["thread"] == "radargram:line-one")
+        .unwrap();
+    assert_eq!(line_one["unread"], false, "{line_one}");
+    assert!(threads
+        .iter()
+        .all(|thread| thread["thread"] != "radargram:line-01"));
+}
+
+#[tokio::test]
+#[serial_test::serial(netcdf)]
+async fn a_group_with_no_radargrams_left_keeps_its_notes_as_orphaned() {
+    let (_dir, app) = app(AccessOptions::default());
+    let [admin, ..] = sessions(&app).await;
+    let properties = "/api/v1/datasets/line-01/properties";
+    put(
+        &app,
+        properties,
+        &json!({"grouping": "group", "group_id": "grp"}),
+        Some(&admin),
+    )
+    .await;
+    let group = "/api/v1/notes/threads/group:grp";
+    let posted = say(&app, group, json!({"text": "The 2022 campaign"}), &admin).await;
+    assert_eq!(posted.status, StatusCode::CREATED, "{}", posted.text);
+    let orphaned = |summary: &Response| {
+        summary.body["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|thread| thread["thread"] == "group:grp")
+            .unwrap()["orphaned"]
+            .clone()
+    };
+    assert_eq!(
+        orphaned(&get(&app, "/api/v1/notes/summary", Some(&admin)).await),
+        false
+    );
+
+    put(
+        &app,
+        properties,
+        &json!({"grouping": "ungrouped"}),
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(
+        orphaned(&get(&app, "/api/v1/notes/summary", Some(&admin)).await),
+        true
+    );
+    assert_eq!(
+        texts(&get(&app, group, Some(&admin)).await),
+        ["The 2022 campaign"]
+    );
 }

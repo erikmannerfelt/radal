@@ -749,12 +749,51 @@ impl AppState {
             })
             .collect();
         let at = chrono::Utc::now().to_rfc3339();
-        if let Err(e) = crate::project::revisions::ledger::update(project.documents(), |l| {
+        let arrived = match crate::project::revisions::ledger::update(project.documents(), |l| {
+            let mut arrived = Vec::new();
             for (id, revision) in &known {
+                let seen = l
+                    .radargrams
+                    .get(id)
+                    .is_some_and(|records| records.iter().any(|r| &r.revision_id == revision));
+                // Only a revision that replaced one the ledger knew. A
+                // radargram seen for the first time is not news: a project
+                // started over a directory of files would otherwise open
+                // with a line in every radargram's notes.
+                let replaced = l.current(id).map(|record| record.revision_id.clone());
+                if let (false, Some(from)) = (seen, replaced) {
+                    arrived.push((id.clone(), from, revision.clone()));
+                }
                 crate::project::revisions::ledger::note_discovered(l, id, revision, &at);
             }
+            arrived
         }) {
-            eprintln!("Warning: could not record the catalog's current revisions: {e}");
+            Ok(arrived) => arrived,
+            Err(e) => {
+                eprintln!("Warning: could not record the catalog's current revisions: {e}");
+                return;
+            }
+        };
+        // A revision the ledger had never heard of was written outside the
+        // server: everything the server installs is in the ledger before
+        // it rediscovers. Its radargram's notes say so (#587), naming
+        // nobody, since nobody is known.
+        let at = crate::project::notes::now();
+        for (id, from, revision) in arrived {
+            let Ok(id) = crate::identity::RadargramId::new(id) else {
+                continue;
+            };
+            if let Err(e) = crate::project::notes::record_revision(
+                project.documents(),
+                &id,
+                Some(&from),
+                &revision,
+                crate::project::notes::Arrival::Discovered,
+                "",
+                &at,
+            ) {
+                eprintln!("Warning: could not record the new revision of '{id}' in its notes: {e}");
+            }
         }
     }
 
@@ -1232,6 +1271,9 @@ pub(super) fn project_api() -> OpenApiRouter<std::sync::Arc<AppState>> {
         .routes(routes!(super::notes_routes::convert_entry))
         .routes(routes!(super::notes_routes::resolve_entry))
         .routes(routes!(super::notes_routes::reopen_entry))
+        .routes(routes!(super::notes_routes::notes_archive))
+        .routes(routes!(super::notes_routes::archived_thread))
+        .routes(routes!(super::notes_routes::restore_archived_thread))
         // Radargrams.
         .routes(routes!(
             super::routes::list_datasets,

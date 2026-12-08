@@ -7646,6 +7646,270 @@
         }
       }
     },
+    "/api/v1/projects/{key}/notes/archive": {
+      "parameters": [
+        {
+          "name": "key",
+          "in": "path",
+          "description": "The project's key. `ridal gui` serves its one project as `default`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "The archived threads of removed radargrams.",
+        "operationId": "notes_archive",
+        "responses": {
+          "200": {
+            "description": "The archive.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`authentication_required`: sign in first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role is too low (`insufficient_role`), or the server is read-only (`read_only`), or the project is archived (`archived`), or an API token's grant is below it (`token_limit`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_a_project`: the server is serving files that are not a project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ridal-needs": {
+          "who": "admin"
+        }
+      }
+    },
+    "/api/v1/projects/{key}/notes/archive/{radargram_id}/{archive}": {
+      "parameters": [
+        {
+          "name": "key",
+          "in": "path",
+          "description": "The project's key. `ridal gui` serves its one project as `default`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "radargram_id",
+          "in": "path",
+          "description": "A radargram's id.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "archive",
+          "in": "path",
+          "description": "An archived notes thread: when its radargram was removed, as the archive listing gives it.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "One archived thread, to read before deciding to restore it.",
+        "operationId": "archived_thread",
+        "responses": {
+          "200": {
+            "description": "The archived thread.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchivedThreadView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_radargram_id` or `invalid_removal`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`authentication_required`: sign in first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role is too low (`insufficient_role`), or the server is read-only (`read_only`), or the project is archived (`archived`), or an API token's grant is below it (`token_limit`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`no_such_archive`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_a_project`: the server is serving files that are not a project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ridal-needs": {
+          "who": "admin"
+        }
+      }
+    },
+    "/api/v1/projects/{key}/notes/archive/{radargram_id}/{archive}/restore": {
+      "parameters": [
+        {
+          "name": "key",
+          "in": "path",
+          "description": "The project's key. `ridal gui` serves its one project as `default`.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "radargram_id",
+          "in": "path",
+          "description": "A radargram's id.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "archive",
+          "in": "path",
+          "description": "An archived notes thread: when its radargram was removed, as the archive listing gives it.",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "Put an archived thread back on its radargram, ahead of anything written\nthere since, and record the restoration in it. The radargram must be in\nthe catalog again.",
+        "operationId": "restore_archived_thread",
+        "responses": {
+          "204": {
+            "description": "Restored."
+          },
+          "400": {
+            "description": "`invalid_radargram_id` or `invalid_removal`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`authentication_required`: sign in first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller's role is too low (`insufficient_role`), or the server is read-only (`read_only`), or the project is archived (`archived`), or an API token's grant is below it (`token_limit`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`no_such_radargram`, or `no_such_archive`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_a_project`: the server is serving files that are not a project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "x-ridal-needs": {
+          "who": "admin"
+        }
+      }
+    },
     "/api/v1/projects/{key}/notes/recent": {
       "parameters": [
         {
@@ -12317,6 +12581,50 @@
           }
         }
       },
+      "ArchiveView": {
+        "type": "object",
+        "description": "`GET /api/v1/notes/archive`.",
+        "required": [
+          "archived"
+        ],
+        "properties": {
+          "archived": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Archived"
+            },
+            "description": "By radargram, then by when it was removed."
+          }
+        }
+      },
+      "Archived": {
+        "type": "object",
+        "description": "One archived thread.",
+        "required": [
+          "radargram_id",
+          "removal",
+          "notes",
+          "open_tasks"
+        ],
+        "properties": {
+          "radargram_id": {
+            "type": "string"
+          },
+          "removal": {
+            "type": "string",
+            "description": "Which archive of it, by when it was removed."
+          },
+          "notes": {
+            "type": "integer",
+            "description": "Notes and tasks in it, replies included.",
+            "minimum": 0
+          },
+          "open_tasks": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "ArchivedInterpretation": {
         "type": "object",
         "description": "`POST …/interpretations/{user}/archive`: the interpretation was archived.",
@@ -12353,6 +12661,39 @@
             "type": "boolean"
           }
         }
+      },
+      "ArchivedThreadView": {
+        "type": "object",
+        "description": "`GET /api/v1/notes/archive/{radargram_id}/{archive}`.",
+        "required": [
+          "radargram_id",
+          "archive",
+          "entries"
+        ],
+        "properties": {
+          "radargram_id": {
+            "type": "string"
+          },
+          "archive": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntryView"
+            },
+            "description": "Every entry, oldest first, ending with the removal."
+          }
+        }
+      },
+      "Arrival": {
+        "type": "string",
+        "description": "How a revision arrived.",
+        "enum": [
+          "added",
+          "replaced",
+          "discovered"
+        ]
       },
       "Assignment": {
         "type": "object",
@@ -14578,8 +14919,11 @@
             "description": "When it was written. RFC 3339, UTC."
           },
           "by": {
-            "type": "string",
-            "description": "The account that wrote it, or did what an event records."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account that wrote it, or did what an event records. `null`\nfor something Ridal noticed rather than someone did, such as a\nrevision written on the command line."
           },
           "kind": {
             "$ref": "#/components/schemas/Kind"
@@ -14745,6 +15089,85 @@
                 "type": "string",
                 "enum": [
                   "converted"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The radargram's file became revision `to`, from `from` when it had\none before.",
+            "required": [
+              "from",
+              "to",
+              "how",
+              "type"
+            ],
+            "properties": {
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "type": "string"
+              },
+              "how": {
+                "$ref": "#/components/schemas/Arrival"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "revised"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The radargram used to be called `from`, and its thread moved here.",
+            "required": [
+              "from",
+              "type"
+            ],
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "renamed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The radargram was removed from the catalog, and this thread archived.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "removed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An administrator restored this thread from the archive.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "restored"
                 ]
               }
             }
@@ -21195,7 +21618,8 @@
           "notes",
           "open_tasks",
           "unread",
-          "last_activity"
+          "last_activity",
+          "orphaned"
         ],
         "properties": {
           "thread": {
@@ -21221,6 +21645,10 @@
               "null"
             ],
             "description": "When anything in it last happened, events included."
+          },
+          "orphaned": {
+            "type": "boolean",
+            "description": "Whether what it is about is gone from the catalog: a group with no\nradargrams left, or a radargram that is not served. Its notes stay\nreadable, and come back into use if the id does."
           }
         }
       },

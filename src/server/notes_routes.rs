@@ -11,6 +11,9 @@
 //! POST   /api/v1/notes/threads/{thread}/entries/{entry}/convert
 //! POST   /api/v1/notes/threads/{thread}/entries/{entry}/resolve
 //! POST   /api/v1/notes/threads/{thread}/entries/{entry}/reopen
+//! GET    /api/v1/notes/archive                              archived threads
+//! GET    /api/v1/notes/archive/{radargram_id}/{archive}     one, whole
+//! POST   /api/v1/notes/archive/{radargram_id}/{archive}/restore
 //! ```
 //!
 //! `{thread}` is `project`, `group:<id>` or `radargram:<id>`.
@@ -28,6 +31,8 @@
 //! - Edit: the author. Delete and convert: the author, or an `admin`.
 //! - Resolve: an `operator`. Reopen: an `operator`, or the author.
 //!
+//! - The archive of removed radargrams' threads: an `admin`.
+//!
 //! A read-only server or an archived project caps everyone at `viewer`
 //! for what they may *do*, but not for what they may read
 //! ([`Caller::reader_role`]).
@@ -43,10 +48,11 @@ use super::app::AppState;
 use super::auth::Caller;
 use super::needs::{Needs, Who};
 use super::routes::{ApiError, ErrorBody};
+use crate::identity::RadargramId;
 use crate::identity::UserId;
 use crate::project::members;
 use crate::project::notes::{
-    self, Anchor, Entry, Event, Kind, NotesError, Post, Sight, Stamp, Summary,
+    self, Anchor, Archived, Entry, Event, Kind, NotesError, Post, Sight, Stamp, Summary,
 };
 use crate::project::roles::Role;
 use crate::project::Project;
@@ -145,10 +151,6 @@ fn notes_error(error: NotesError) -> ApiError {
     }
 }
 
-fn now() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-}
-
 /// One entry, as the caller may see it, or a 404 as if it did not exist.
 fn visible_entry(access: &Access<'_>, anchor: &Anchor, id: u64) -> Result<Entry, ApiError> {
     notes::read(access.project.documents(), anchor)
@@ -166,8 +168,11 @@ pub(super) struct EntryView {
     id: u64,
     /// When it was written. RFC 3339, UTC.
     at: String,
-    /// The account that wrote it, or did what an event records.
-    by: String,
+    /// The account that wrote it, or did what an event records. `null`
+    /// for something Ridal noticed rather than someone did, such as a
+    /// revision written on the command line.
+    #[schema(required = true)]
+    by: Option<String>,
     kind: Kind,
     /// The top-level note or task this replies to.
     #[schema(required = true)]
@@ -199,7 +204,7 @@ impl From<Entry> for EntryView {
         Self {
             id: entry.id,
             at: entry.at,
-            by: entry.by,
+            by: (!entry.by.is_empty()).then_some(entry.by),
             kind: entry.kind,
             parent: entry.parent,
             text: entry.text,
@@ -379,7 +384,7 @@ pub(super) async fn post_entry(
 
     let post = Post {
         by: access.user.as_str().to_string(),
-        at: now(),
+        at: notes::now(),
         kind,
         parent: body.parent,
         text: body.text,
@@ -431,7 +436,7 @@ pub(super) async fn edit_entry(
     if !access.is_author(&entry) {
         return Err(not_yours("edit"));
     }
-    let at = now();
+    let at = notes::now();
     let entry = notes::update(access.project.documents(), &anchor, |thread| {
         thread.edit(id, &body.text, &at)?;
         Ok(thread.get(id).cloned())
@@ -475,7 +480,7 @@ pub(super) async fn delete_entry(
     if !access.is_author(&entry) && !access.moderate {
         return Err(not_yours("delete"));
     }
-    let at = now();
+    let at = notes::now();
     notes::update(access.project.documents(), &anchor, |thread| {
         thread.delete(id, access.user.as_str(), &at)
     })
@@ -519,7 +524,7 @@ pub(super) async fn convert_entry(
     if !access.is_author(&entry) && !access.moderate {
         return Err(not_yours("convert"));
     }
-    let at = now();
+    let at = notes::now();
     let entry = notes::update(access.project.documents(), &anchor, |thread| {
         thread.convert(id, body.kind, access.user.as_str(), &at)?;
         Ok(thread.get(id).cloned())
@@ -557,7 +562,7 @@ pub(super) async fn resolve_entry(
             "Resolving a task needs both the operator role and reading notes.",
         ));
     }
-    let at = now();
+    let at = notes::now();
     let entry = notes::update(access.project.documents(), &anchor, |thread| {
         thread.resolve(id, access.user.as_str(), &at)?;
         Ok(thread.get(id).cloned())
@@ -602,7 +607,7 @@ pub(super) async fn reopen_entry(
             ));
         }
     }
-    let at = now();
+    let at = notes::now();
     let entry = notes::update(access.project.documents(), &anchor, |thread| {
         thread.reopen(id, access.user.as_str(), &at)?;
         Ok(thread.get(id).cloned())
@@ -669,6 +674,15 @@ pub(super) async fn mark_seen(
     }))
 }
 
+/// Whether what `anchor` is about has gone from the catalog.
+fn orphaned(catalog: &super::catalog::Catalog, anchor: &Anchor) -> bool {
+    match anchor {
+        Anchor::Project => false,
+        Anchor::Group(id) => catalog.entries_in_group(id.as_str()).is_empty(),
+        Anchor::Radargram(id) => catalog.find_entry(id.as_str()).is_none(),
+    }
+}
+
 /// `GET /api/v1/notes/summary`.
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct SummaryView {
@@ -693,6 +707,7 @@ pub(super) async fn notes_summary(
     let access = access(&state, &caller)?;
     let store = access.project.documents();
     let seen = notes::read_seen(store, &access.user);
+    let catalog = state.catalog();
     let mut threads = Vec::new();
     for anchor in notes::anchors(store).map_err(notes_error)? {
         let Some(thread) = notes::read(store, &anchor).map_err(notes_error)? else {
@@ -706,7 +721,10 @@ pub(super) async fn notes_summary(
             seen.get(&anchor.key()).copied().unwrap_or(0),
         );
         if summary.last_activity.is_some() {
-            threads.push(summary);
+            threads.push(Summary {
+                orphaned: orphaned(&catalog, &anchor),
+                ..summary
+            });
         }
     }
     Ok(Json(SummaryView {
@@ -778,4 +796,139 @@ pub(super) async fn recent_notes(
     });
     entries.truncate(limit);
     Ok(Json(RecentView { entries }))
+}
+
+/// `GET /api/v1/notes/archive`.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(super) struct ArchiveView {
+    /// By radargram, then by when it was removed.
+    archived: Vec<Archived>,
+}
+
+/// The archived threads of removed radargrams.
+#[utoipa::path(
+    get,
+    path = "/api/v1/notes/archive",
+    tag = "Notes",
+    responses((status = 200, description = "The archive.", body = ArchiveView)),
+    extensions(("x-ridal-needs" = json!(Needs::new(Who::Role(Role::Admin))))),
+)]
+pub(super) async fn notes_archive(
+    State(state): State<Arc<AppState>>,
+    caller: Caller,
+) -> Result<impl IntoResponse, ApiError> {
+    let access = archive_access(&state, &caller, "see archived notes")?;
+    let archived = notes::list_archived(access.project.documents()).map_err(notes_error)?;
+    Ok(Json(ArchiveView { archived }))
+}
+
+/// The archive is an administrator's, as the archive of picks is: it holds
+/// whatever was said about data that is gone, and restoring it writes other
+/// people's words back.
+fn archive_access<'a>(
+    state: &'a AppState,
+    caller: &Caller,
+    action: &str,
+) -> Result<Access<'a>, ApiError> {
+    if caller.reader_role < Role::Admin {
+        caller.require(Role::Admin, action)?;
+    }
+    access(state, caller)
+}
+
+fn parse_radargram(radargram_id: &str) -> Result<RadargramId, ApiError> {
+    RadargramId::new(radargram_id).map_err(|e| ApiError::bad_request("invalid_radargram_id", e))
+}
+
+/// `GET /api/v1/notes/archive/{radargram_id}/{archive}`.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(super) struct ArchivedThreadView {
+    radargram_id: String,
+    archive: String,
+    /// Every entry, oldest first, ending with the removal.
+    entries: Vec<EntryView>,
+}
+
+/// One archived thread, to read before deciding to restore it.
+#[utoipa::path(
+    get,
+    path = "/api/v1/notes/archive/{radargram_id}/{archive}",
+    tag = "Notes",
+    responses(
+        (status = 200, description = "The archived thread.", body = ArchivedThreadView),
+        (status = 400, description = "`invalid_radargram_id` or `invalid_removal`.", body = ErrorBody),
+        (status = 404, description = "`no_such_archive`.", body = ErrorBody),
+    ),
+    extensions(("x-ridal-needs" = json!(Needs::new(Who::Role(Role::Admin))))),
+)]
+pub(super) async fn archived_thread(
+    State(state): State<Arc<AppState>>,
+    caller: Caller,
+    Path((radargram_id, archive)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    let access = archive_access(&state, &caller, "see archived notes")?;
+    let radargram = parse_radargram(&radargram_id)?;
+    let thread = notes::read_archived(access.project.documents(), &radargram, &archive)
+        .map_err(notes_error)?
+        .ok_or_else(|| {
+            ApiError::not_found(
+                "no_such_archive",
+                format!("'{radargram}' has no archived notes from {archive}."),
+            )
+        })?;
+    Ok(Json(ArchivedThreadView {
+        radargram_id: radargram.to_string(),
+        archive,
+        entries: thread.entries.into_iter().map(EntryView::from).collect(),
+    }))
+}
+
+/// Put an archived thread back on its radargram, ahead of anything written
+/// there since, and record the restoration in it. The radargram must be in
+/// the catalog again.
+#[utoipa::path(
+    post,
+    path = "/api/v1/notes/archive/{radargram_id}/{archive}/restore",
+    tag = "Notes",
+    responses(
+        (status = 204, description = "Restored."),
+        (status = 400, description = "`invalid_radargram_id` or `invalid_removal`.", body = ErrorBody),
+        (status = 404, description = "`no_such_radargram`, or `no_such_archive`.", body = ErrorBody),
+    ),
+    extensions(("x-ridal-needs" = json!(Needs::new(Who::Role(Role::Admin))))),
+)]
+pub(super) async fn restore_archived_thread(
+    State(state): State<Arc<AppState>>,
+    caller: Caller,
+    Path((radargram_id, archive)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    caller.require(Role::Admin, "restore archived notes")?;
+    let access = access(&state, &caller)?;
+    let radargram = parse_radargram(&radargram_id)?;
+    // So a removal cannot archive the radargram between the check that it
+    // is there and the write, as restoring picks does.
+    let _lifecycle = state.lifecycle_lock().await;
+    if state.catalog().find_entry(radargram.as_str()).is_none() {
+        return Err(ApiError::not_found(
+            "no_such_radargram",
+            format!(
+                "There is no radargram called '{radargram}' to restore its notes onto. \
+                 Add it again first."
+            ),
+        ));
+    }
+    notes::restore(
+        access.project.documents(),
+        &radargram,
+        &archive,
+        access.user.as_str(),
+        &notes::now(),
+    )
+    .map_err(|e| match e {
+        NotesError::Refused("no_such_archive", message) => {
+            ApiError::not_found("no_such_archive", message)
+        }
+        other => notes_error(other),
+    })?;
+    Ok(StatusCode::NO_CONTENT)
 }

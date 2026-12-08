@@ -25,6 +25,7 @@ my_survey/
       groups/<group>.json         ... on one group
       radargrams/<radargram_id>.json  ... on one radargram
       seen/<user>.json            how far each person has read each thread
+      archived/<radargram_id>/<removal>.json  a removed radargram's notes
     processing/
       profiles/<profile>.json     a processing profile, every version of it
       assignments.json            which radargram uses which profile

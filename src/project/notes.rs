@@ -22,9 +22,25 @@
 //! # What an entry is
 //!
 //! A [`Kind::Note`], a [`Kind::Task`] that someone can resolve, or a
-//! [`Kind::Event`] that Ridal wrote: a task resolved, reopened or converted.
-//! Each change to a task is an event in the same thread, so resolving is
-//! never silent and anyone reading the thread sees who did what.
+//! [`Kind::Event`] that Ridal wrote: a task resolved, reopened or converted,
+//! or a radargram given a new revision, renamed or removed. Each change to a
+//! task is an event in the same thread, so resolving is never silent and
+//! anyone reading the thread sees who did what.
+//!
+//! # A radargram's history
+//!
+//! A note about a radargram is a note about one revision of it, so a
+//! radargram's thread records every new revision ([`record_revision`]) as
+//! it arrives: from the server, which knows who did it, or noticed by
+//! catalog discovery when a file was written on the command line, which
+//! does not. A note above a "reprocessed" line is visibly older than the
+//! data.
+//!
+//! The thread follows the radargram. A rename moves it ([`move_thread`]),
+//! and a removal archives it, as the radargram's picks are archived
+//! ([`archive`]): a different file added later under the same id starts a
+//! new thread rather than inheriting one about other data. An administrator
+//! can restore an archived thread ([`restore`]).
 //!
 //! Replies are one level deep: a reply names a top-level note or task as
 //! its `parent`, and is itself always a note.
@@ -93,6 +109,13 @@ fn writes() -> std::sync::MutexGuard<'static, ()> {
     WRITES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Now, as every entry records a time: RFC 3339 in UTC, to the second,
+/// with a `Z`. One form throughout, so that times from different threads
+/// sort as text.
+pub fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
 /// What a thread is attached to.
@@ -172,6 +195,35 @@ pub enum Event {
     Reopened { entry: u64 },
     /// The entry `entry` became a note or a task.
     Converted { entry: u64, to: Kind },
+    /// The radargram's file became revision `to`, from `from` when it had
+    /// one before.
+    Revised {
+        #[cfg_attr(feature = "server", schema(required = true))]
+        from: Option<String>,
+        to: String,
+        how: Arrival,
+    },
+    /// The radargram used to be called `from`, and its thread moved here.
+    Renamed { from: String },
+    /// The radargram was removed from the catalog, and this thread archived.
+    Removed,
+    /// An administrator restored this thread from the archive.
+    Restored,
+}
+
+/// How a revision arrived.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "server", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Arrival {
+    /// Uploaded, processed on the server or copied, as a new radargram.
+    Added,
+    /// Put behind the existing radargram: a replacement, a draft committed
+    /// or a batch reprocessing.
+    Replaced,
+    /// Found by catalog discovery, so written outside the server, typically
+    /// by `ridal process` on the command line. Nobody is named.
+    Discovered,
 }
 
 /// One entry in a thread, as it is stored: what an entry does not have is
@@ -183,7 +235,9 @@ pub struct Entry {
     pub id: u64,
     /// When it was written. RFC 3339, UTC.
     pub at: String,
-    /// The account that wrote it, or did what an event records.
+    /// The account that wrote it, or did what an event records. Empty for
+    /// something Ridal noticed rather than someone did.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub by: String,
     pub kind: Kind,
     /// The note or task this replies to.
@@ -324,6 +378,43 @@ impl Thread {
     /// The highest id in the thread, or 0 when it is empty.
     pub fn last_id(&self) -> u64 {
         self.entries.last().map_or(0, |entry| entry.id)
+    }
+
+    /// The revision the thread last recorded the radargram arriving at.
+    pub fn last_revision(&self) -> Option<&str> {
+        self.entries
+            .iter()
+            .rev()
+            .find_map(|entry| match &entry.event {
+                Some(Event::Revised { to, .. }) => Some(to.as_str()),
+                _ => None,
+            })
+    }
+
+    /// Append `other`'s entries after this thread's, renumbered so ids keep
+    /// increasing, with their replies and events still pointing at the
+    /// entries they meant.
+    fn append(&mut self, other: Thread) {
+        let offset = self.last_id();
+        let shift = |id: u64| id + offset;
+        for mut entry in other.entries {
+            entry.id = shift(entry.id);
+            entry.parent = entry.parent.map(shift);
+            entry.event = entry.event.map(|event| match event {
+                Event::Resolved { entry } => Event::Resolved {
+                    entry: shift(entry),
+                },
+                Event::Reopened { entry } => Event::Reopened {
+                    entry: shift(entry),
+                },
+                Event::Converted { entry, to } => Event::Converted {
+                    entry: shift(entry),
+                    to,
+                },
+                other => other,
+            });
+            self.entries.push(entry);
+        }
     }
 
     fn push_event(&mut self, by: &str, at: &str, event: Event) {
@@ -521,6 +612,10 @@ pub struct Summary {
     /// When anything in it last happened, events included.
     #[cfg_attr(feature = "server", schema(required = true))]
     pub last_activity: Option<String>,
+    /// Whether what it is about is gone from the catalog: a group with no
+    /// radargrams left, or a radargram that is not served. Its notes stay
+    /// readable, and come back into use if the id does.
+    pub orphaned: bool,
 }
 
 /// `thread` at a glance for `user`, who has read up to `seen`.
@@ -538,6 +633,7 @@ pub fn summarize(
         open_tasks: visible().filter(|entry| entry.is_open_task()).count(),
         unread: visible().any(|entry| entry.id > seen && entry.is_said() && entry.by != user),
         last_activity: visible().map(|entry| entry.at.clone()).max(),
+        orphaned: false,
     }
 }
 
@@ -582,7 +678,13 @@ pub fn update<T>(
             ),
             None => (Thread::default(), Expectation::Absent),
         };
+        let before = thread.entries.len();
         let outcome = change(&mut thread)?;
+        // A change that decided there was nothing to add writes nothing, so
+        // a thread is never created empty.
+        if thread.entries.len() == before && expectation == Expectation::Absent {
+            return Ok(outcome);
+        }
         let mut text =
             serde_json::to_string_pretty(&thread).map_err(|e| NotesError::Malformed {
                 path: store.root().join(&path),
@@ -619,6 +721,235 @@ pub fn anchors(store: &DocumentStore) -> Result<Vec<Anchor>, NotesError> {
         }
     }
     Ok(anchors)
+}
+
+/// Record that `radargram` is now at revision `to`.
+///
+/// `from` is the revision it replaced when the caller knows it; otherwise
+/// the thread's own last record stands in. Nothing is written when the
+/// thread already says it is at `to`: the server records a replacement
+/// before the catalog is rediscovered, and discovery must not record the
+/// same arrival again as one nobody made.
+pub fn record_revision(
+    store: &DocumentStore,
+    radargram: &RadargramId,
+    from: Option<&str>,
+    to: &str,
+    how: Arrival,
+    by: &str,
+    at: &str,
+) -> Result<(), NotesError> {
+    update(store, &Anchor::Radargram(radargram.clone()), |thread| {
+        let last = thread.last_revision();
+        if last == Some(to) {
+            return Ok(());
+        }
+        let from = from.or(last).map(str::to_string);
+        thread.push_event(
+            by,
+            at,
+            Event::Revised {
+                from,
+                to: to.to_string(),
+                how,
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Move the thread of `from` onto `to`, after whatever `to` has already,
+/// and record the rename there (#500). Everyone's place in the old thread
+/// moves with it, so a rename does not make old notes unread.
+pub fn move_thread(
+    store: &DocumentStore,
+    from: &RadargramId,
+    to: &RadargramId,
+    by: &str,
+    at: &str,
+) -> Result<(), NotesError> {
+    let old = Anchor::Radargram(from.clone());
+    let new = Anchor::Radargram(to.clone());
+    let Some(moved) = read(store, &old)? else {
+        return Ok(());
+    };
+    // `to` is normally a copy made a moment ago, holding one event: that it
+    // was added. The old thread goes first, so the history reads in order
+    // and the ids people have read up to still mean the same entries.
+    update(store, &new, |thread| {
+        let arrived = std::mem::replace(thread, moved.clone());
+        thread.append(arrived);
+        thread.push_event(
+            by,
+            at,
+            Event::Renamed {
+                from: from.to_string(),
+            },
+        );
+        Ok(())
+    })?;
+    store.remove(&old.path(), &Expectation::Any)?;
+
+    let old_key = old.key();
+    let seen_dir = PathBuf::from(NOTES_DIR).join(SEEN_DIR);
+    for stem in store.list_stems(&seen_dir, SUFFIX)? {
+        let Ok(user) = UserId::new(stem) else {
+            continue;
+        };
+        if let Some(id) = read_seen(store, &user).get(&old_key).copied() {
+            mark_seen(store, &user, &new, id)?;
+        }
+    }
+    Ok(())
+}
+
+const ARCHIVE_DIR: &str = "archived";
+
+fn archive_dir(radargram: &RadargramId) -> PathBuf {
+    PathBuf::from(NOTES_DIR)
+        .join(ARCHIVE_DIR)
+        .join(radargram.as_str())
+}
+
+/// Archive the thread of a radargram being removed, ending it with the
+/// removal. Returns the archive's name, or `None` when there was no thread.
+///
+/// Named by when, as an archived radargram's picks are: `:` is not a
+/// filename character on Windows, and a second removal in the same second
+/// gets a suffix rather than replacing the first.
+pub fn archive(
+    store: &DocumentStore,
+    radargram: &RadargramId,
+    by: &str,
+    at: &str,
+) -> Result<Option<String>, NotesError> {
+    let anchor = Anchor::Radargram(radargram.clone());
+    if read(store, &anchor)?.is_none() {
+        return Ok(None);
+    }
+    let thread = update(store, &anchor, |thread| {
+        thread.push_event(by, at, Event::Removed);
+        Ok(thread.clone())
+    })?;
+    let base = at.replace(':', "-");
+    let dir = archive_dir(radargram);
+    let taken = store.list_stems(&dir, SUFFIX)?;
+    let name = std::iter::once(base.clone())
+        .chain((2..).map(|n| format!("{base}-{n}")))
+        .find(|name| !taken.contains(name))
+        .unwrap_or(base);
+    let mut text = serde_json::to_string_pretty(&thread).map_err(|e| NotesError::Malformed {
+        path: store.root().join(anchor.path()),
+        message: e.to_string(),
+    })?;
+    text.push('\n');
+    // Written before the original is removed, so a failure between the two
+    // leaves a copy rather than nothing.
+    store.write(
+        &dir.join(format!("{name}{SUFFIX}")),
+        &text,
+        &Expectation::Absent,
+    )?;
+    store.remove(&anchor.path(), &Expectation::Any)?;
+    Ok(Some(name))
+}
+
+/// One archived thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "server", derive(utoipa::ToSchema))]
+pub struct Archived {
+    pub radargram_id: String,
+    /// Which archive of it, by when it was removed.
+    pub removal: String,
+    /// Notes and tasks in it, replies included.
+    pub notes: usize,
+    pub open_tasks: usize,
+}
+
+/// Every archived thread, by radargram and then removal.
+pub fn list_archived(store: &DocumentStore) -> Result<Vec<Archived>, NotesError> {
+    let root = PathBuf::from(NOTES_DIR).join(ARCHIVE_DIR);
+    let mut archived = Vec::new();
+    for id in store.list_subdirectories(&root)? {
+        let Ok(radargram) = RadargramId::new(id) else {
+            continue;
+        };
+        for removal in store.list_stems(&archive_dir(&radargram), SUFFIX)? {
+            let Some(thread) = read_archived(store, &radargram, &removal)? else {
+                continue;
+            };
+            archived.push(Archived {
+                radargram_id: radargram.to_string(),
+                notes: thread.entries.iter().filter(|e| e.is_said()).count(),
+                open_tasks: thread.entries.iter().filter(|e| e.is_open_task()).count(),
+                removal,
+            });
+        }
+    }
+    Ok(archived)
+}
+
+fn archived_path(radargram: &RadargramId, removal: &str) -> Result<PathBuf, NotesError> {
+    // A removal names a file in the archive and nothing else.
+    if removal.is_empty()
+        || !removal
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return Err(refused(
+            "invalid_removal",
+            format!("'{removal}' is not an archive of this radargram."),
+        ));
+    }
+    Ok(archive_dir(radargram).join(format!("{removal}{SUFFIX}")))
+}
+
+/// One archived thread, whole.
+pub fn read_archived(
+    store: &DocumentStore,
+    radargram: &RadargramId,
+    removal: &str,
+) -> Result<Option<Thread>, NotesError> {
+    let path = archived_path(radargram, removal)?;
+    let Some(document) = store.read(&path)? else {
+        return Ok(None);
+    };
+    serde_json::from_str(&document.text)
+        .map(Some)
+        .map_err(|e| NotesError::Malformed {
+            path: store.root().join(&path),
+            message: e.to_string(),
+        })
+}
+
+/// Put an archived thread back on its radargram, before whatever the
+/// radargram's thread has gained since, and record that it was restored.
+///
+/// For an administrator to decide: the id may now name different data,
+/// which is why a removal archives rather than leaving the thread to
+/// reattach by itself.
+pub fn restore(
+    store: &DocumentStore,
+    radargram: &RadargramId,
+    removal: &str,
+    by: &str,
+    at: &str,
+) -> Result<(), NotesError> {
+    let path = archived_path(radargram, removal)?;
+    let archived = read_archived(store, radargram, removal)?.ok_or_else(|| {
+        refused(
+            "no_such_archive",
+            format!("'{radargram}' has no archived notes from {removal}."),
+        )
+    })?;
+    update(store, &Anchor::Radargram(radargram.clone()), |thread| {
+        let since = std::mem::replace(thread, archived.clone());
+        thread.append(since);
+        thread.push_event(by, at, Event::Restored);
+        Ok(())
+    })?;
+    store.remove(&path, &Expectation::Any)?;
+    Ok(())
 }
 
 /// How far one person has read each thread: the last entry id they saw,
@@ -1106,6 +1437,101 @@ mod tests {
             "event",
         ] {
             assert!(!text.contains(absent), "{absent} should be absent:\n{text}");
+        }
+    }
+    fn revised(thread: &Thread) -> Vec<(Option<String>, String, Arrival)> {
+        thread
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.event {
+                Some(Event::Revised { from, to, how }) => Some((from.clone(), to.clone(), *how)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_revision_is_recorded_once_and_remembers_the_one_before() {
+        let (_dir, store) = store();
+        let id = RadargramId::new("line-01").unwrap();
+        record_revision(&store, &id, None, "r1", Arrival::Added, "erik", AT).unwrap();
+        record_revision(&store, &id, Some("r1"), "r2", Arrival::Replaced, "erik", AT).unwrap();
+        // Discovery finding what the server already recorded writes nothing.
+        record_revision(&store, &id, None, "r2", Arrival::Discovered, "", AT).unwrap();
+        // Discovery finding something new takes `from` from the thread.
+        record_revision(&store, &id, None, "r3", Arrival::Discovered, "", AT).unwrap();
+        let thread = read(&store, &radargram("line-01")).unwrap().unwrap();
+        assert_eq!(
+            revised(&thread),
+            vec![
+                (None, "r1".to_string(), Arrival::Added),
+                (Some("r1".to_string()), "r2".to_string(), Arrival::Replaced),
+                (
+                    Some("r2".to_string()),
+                    "r3".to_string(),
+                    Arrival::Discovered
+                ),
+            ]
+        );
+        assert_eq!(thread.entries[2].by, "");
+    }
+
+    #[test]
+    fn appending_a_thread_keeps_its_replies_and_events_pointing_at_their_entries() {
+        let mut first = Thread::default();
+        first.post(post("erik", Kind::Note, "Old")).unwrap();
+        let mut second = Thread::default();
+        let task = second.post(post("erik", Kind::Task, "New task")).unwrap();
+        second
+            .post(Post {
+                parent: Some(task),
+                ..post("noterik", Kind::Note, "Reply")
+            })
+            .unwrap();
+        second.resolve(task, "noterik", AT).unwrap();
+
+        first.append(second);
+        let ids: Vec<u64> = first.entries.iter().map(|entry| entry.id).collect();
+        assert_eq!(ids, vec![1, 2, 3, 4]);
+        assert_eq!(first.entries[2].parent, Some(2));
+        assert_eq!(first.entries[3].event, Some(Event::Resolved { entry: 2 }));
+    }
+
+    #[test]
+    fn two_removals_in_one_second_are_two_archives() {
+        let (_dir, store) = store();
+        let id = RadargramId::new("line-01").unwrap();
+        let anchor = radargram("line-01");
+        assert_eq!(
+            archive(&store, &id, "erik", AT).unwrap(),
+            None,
+            "no thread, no archive"
+        );
+        for text in ["First", "Second"] {
+            update(&store, &anchor, |thread| {
+                thread.post(post("erik", Kind::Note, text))
+            })
+            .unwrap();
+            archive(&store, &id, "erik", AT).unwrap().unwrap();
+        }
+        let archived = list_archived(&store).unwrap();
+        let removals: Vec<&str> = archived.iter().map(|a| a.removal.as_str()).collect();
+        assert_eq!(removals, ["2026-12-08T13-00-00Z", "2026-12-08T13-00-00Z-2"]);
+        assert_eq!(read(&store, &anchor).unwrap(), None);
+    }
+
+    #[test]
+    fn an_archive_is_named_only_by_its_own_characters() {
+        let (_dir, store) = store();
+        let id = RadargramId::new("line-01").unwrap();
+        for bad in ["", "../x", "a/b", "..", "2026.json"] {
+            assert!(
+                matches!(
+                    restore(&store, &id, bad, "erik", AT),
+                    Err(NotesError::Refused("invalid_removal", _))
+                ),
+                "{bad}"
+            );
         }
     }
 }

@@ -290,6 +290,15 @@ The author edits their own entries; the author or an `admin` deletes or
 converts them. Any `operator` resolves a task, and an `operator` or the
 task's author reopens it. Timestamps are RFC 3339 in UTC.
 
+A radargram's thread records its history as events: each new revision
+(`revised`, with `how` it arrived: `added`, `replaced`, or `discovered` for a
+file written outside the server, whose `by` is `null`), a rename
+(`renamed`), its removal (`removed`) and a restoration from the archive
+(`restored`). A rename moves the thread to the new id. A removal archives
+it, as the radargram's picks are archived, so a different file added later
+under the same id starts a thread of its own; an `admin` can restore the
+archived one once the radargram is back.
+
 :::{http-endpoints} Notes
 :::
 
