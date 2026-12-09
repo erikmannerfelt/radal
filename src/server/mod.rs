@@ -85,6 +85,9 @@ pub mod markdown;
 pub mod needs;
 #[cfg(test)]
 mod needs_tests;
+pub mod notes_routes;
+#[cfg(test)]
+mod notes_routes_tests;
 pub mod openapi;
 pub mod overrides_routes;
 pub mod overview_cache;

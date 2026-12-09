@@ -81,11 +81,27 @@ pub struct MemberSet {
     /// publicly readable.
     #[serde(default)]
     pub anonymous_download: DownloadScope,
+    /// The role that reads notes (#587); `None` is `operator`. Stored only
+    /// once an administrator chooses, so a file that never mentions notes
+    /// stays readable by a Ridal from before them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_read_role: Option<Role>,
     #[serde(default)]
     pub members: Vec<Member>,
 }
 
 impl MemberSet {
+    /// The role that reads notes: `viewer`, `picker` or `operator`.
+    ///
+    /// Operators always read, whatever is stored. They are the ones who
+    /// resolve tasks and act on blind posts, and a project that hid notes
+    /// from them would have nobody to read them at all.
+    pub fn notes_read_role(&self) -> Role {
+        self.notes_read_role
+            .unwrap_or(Role::Operator)
+            .min(Role::Operator)
+    }
+
     pub fn get(&self, name: &UserId) -> Option<&Member> {
         self.members.iter().find(|member| &member.name == name)
     }
@@ -135,6 +151,7 @@ impl MemberSet {
         Self {
             require_auth_to_read: true,
             anonymous_download: DownloadScope::None,
+            notes_read_role: None,
             members: Vec::new(),
         }
     }

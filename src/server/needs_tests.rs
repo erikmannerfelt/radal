@@ -59,6 +59,7 @@ const PARAMETERS: &[(&str, &str)] = &[
     ("dem", "mettebreen"),
     ("item", "bed_median"),
     ("name", "viewer-none"),
+    ("thread", "radargram:line-01"),
 ];
 
 /// What a [`Case`] can build its requests from.
@@ -564,7 +565,92 @@ fn bulk_passwords(_: &Fixture, _: &[Value]) -> Payload {
 }
 
 /// One per operation in the spec.
+/// The path of [`RADARGRAM`]'s notes thread (#587).
+const THREAD: &str = "/api/v1/projects/{key}/notes/threads/{thread}";
+
+/// A note on [`RADARGRAM`], or for a caller who may not read notes, a
+/// blind post: either way their own.
+fn note() -> Vec<Step> {
+    vec![Step::Send {
+        method: "POST",
+        path: THREAD,
+        body: |_, _| Payload::Json(json!({"text": "Needs more gain"})),
+        bind: Some(("entry", "id")),
+        by_admin: false,
+    }]
+}
+
+/// A task on [`RADARGRAM`].
+fn task() -> Vec<Step> {
+    vec![Step::Send {
+        method: "POST",
+        path: THREAD,
+        body: |_, _| Payload::Json(json!({"text": "Increase the gain", "kind": "task"})),
+        bind: Some(("entry", "id")),
+        by_admin: false,
+    }]
+}
+
+/// [`RADARGRAM`] removed with a note on it, so its thread is archived, and
+/// `{archive}` naming that archive.
+fn archived_notes() -> Vec<Step> {
+    let mut steps = note();
+    steps.push(send(
+        "DELETE",
+        "/api/v1/projects/{key}/datasets/{radargram_id}",
+        |_, _| Payload::None,
+    ));
+    steps.push(Step::Send {
+        method: "GET",
+        path: "/api/v1/projects/{key}/notes/archive",
+        body: |_, _| Payload::None,
+        bind: Some(("archive", "archived.0.removal")),
+        by_admin: false,
+    });
+    steps
+}
+
+/// The same, with [`RADARGRAM`] added again for the notes to go back on.
+fn archived_notes_readded() -> Vec<Step> {
+    let mut steps = archived_notes();
+    steps.push(send(
+        "POST",
+        "/api/v1/projects/{key}/datasets?filename=again.nc",
+        revision,
+    ));
+    steps
+}
+
+/// That task, resolved.
+fn resolved_task() -> Vec<Step> {
+    let mut steps = task();
+    steps.push(send(
+        "POST",
+        "/api/v1/projects/{key}/notes/threads/{thread}/entries/{entry}/resolve",
+        |_, _| Payload::None,
+    ));
+    steps
+}
+
 const CASES: &[Case] = &[
+    // Notes (#587).
+    Case::new("notes_summary"),
+    Case::new("recent_notes"),
+    Case::new("get_thread"),
+    Case::new("post_entry").body(|_, _| Payload::Json(json!({"text": "Odd feature here"}))),
+    Case::new("mark_seen").body(|_, _| Payload::Json(json!({"entry": 0}))),
+    Case::new("edit_entry")
+        .setup(note)
+        .body(|_, _| Payload::Json(json!({"text": "Needs less gain"}))),
+    Case::new("delete_entry").setup(note),
+    Case::new("convert_entry")
+        .setup(note)
+        .body(|_, _| Payload::Json(json!({"kind": "task"}))),
+    Case::new("resolve_entry").setup(task),
+    Case::new("reopen_entry").setup(resolved_task),
+    Case::new("notes_archive"),
+    Case::new("archived_thread").setup(archived_notes),
+    Case::new("restore_archived_thread").setup(archived_notes_readded),
     // Server.
     Case::new("health"),
     Case::new("openapi_json"),

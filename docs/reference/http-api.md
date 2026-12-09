@@ -269,6 +269,40 @@ the viewer draws it; downloading it as a file (`/raw`) still needs `picks`.
 :::{http-endpoints} Interpretations
 :::
 
+## Notes
+
+Notes and tasks on a radargram, a group or the project. `{thread}` names
+which: `project`, `group:<id>` or `radargram:<id>`. Each thread is a list of
+entries, oldest first: a `note`, a `task` that someone can resolve, or an
+`event` that Ridal wrote, such as a task resolved or reopened. Threads are
+flat: a reply is an entry like any other, a note or a task, that names the
+entry it answers and quotes as its `reply_to`.
+
+Reading notes needs an account and the role the project's administrator
+chose in its access settings (`notes_read_role`), `operator` unless they
+chose `picker` or `viewer`. A viewer who may read never writes. A `picker`
+or `operator` below that role may still post *blind* to a radargram: a
+note or task, not a reply, that the people who read notes see, after which the
+poster sees only their own posts and whether each was resolved, not the
+replies to them. Everyone's role caps what they may change on a read-only server or
+in an archived project, but not what they may read.
+
+The author edits their own entries; the author or an `admin` deletes or
+converts them. Any `operator` resolves a task, and an `operator` or the
+task's author reopens it. Timestamps are RFC 3339 in UTC.
+
+A radargram's thread records its history as events: each new revision
+(`revised`, with `how` it arrived: `added`, `replaced`, or `discovered` for a
+file written outside the server, whose `by` is `null`), a rename
+(`renamed`), its removal (`removed`) and a restoration from the archive
+(`restored`). A rename moves the thread to the new id. A removal archives
+it, as the radargram's picks are archived, so a different file added later
+under the same id starts a thread of its own; an `admin` can restore the
+archived one once the radargram is back.
+
+:::{http-endpoints} Notes
+:::
+
 ## Layers
 
 :::{http-endpoints} Layers

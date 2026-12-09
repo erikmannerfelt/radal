@@ -1176,6 +1176,7 @@
       access.anonymous_download,
     );
     byId("require-auth").checked = Boolean(access.require_auth_to_read);
+    if (byId("notes-read-role")) byId("notes-read-role").value = access.notes_read_role || "operator";
 
     renderMembers();
   }
@@ -1493,6 +1494,7 @@
         await send("PUT", RIDAL.apiPath("access"), {
           require_auth_to_read: byId("require-auth").checked,
           anonymous_download: byId("anonymous-download").value,
+          notes_read_role: byId("notes-read-role").value,
         });
         setStatus("access-status", "Saved");
       } catch (error) {
