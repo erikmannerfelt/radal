@@ -103,37 +103,142 @@
     return `${RIDAL.pagePath("view", key.slice("radargram:".length))}#notes`;
   }
 
-  /* One event, as a sentence. `byId` finds the entry an event is about. */
-  function eventText(entry, byId) {
+  /* -- Symbols ------------------------------------------------------------ */
+
+  /* Drawn here rather than taken from an icon set: a handful of strokes in
+   * the text's own colour, so they follow the theme. 24-unit boxes. */
+  const ICONS = {
+    note: '<path d="M4 5h16v11H9l-5 4z"/>',
+    task: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>',
+    check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>',
+    reply: '<path d="M10 7L5 12l5 5"/><path d="M5 12h9a5 5 0 0 1 5 5v1"/>',
+    more: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    revision: '<path d="M19 8a8 8 0 0 0-14 1"/><path d="M19 3v5h-5"/><path d="M5 16a8 8 0 0 0 14-1"/><path d="M5 21v-5h5"/>',
+    reopen: '<path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 3v5h5"/>',
+    convert: '<path d="M4 8h13l-3-3"/><path d="M20 16H7l3 3"/>',
+    rename: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+    removed: '<path d="M5 7h14"/><path d="M10 7V4h4v3"/><path d="M7 7l1 13h8l1-13"/>',
+    restored: '<path d="M4 7h16v13H4z"/><path d="M12 17v-6"/><path d="M9 13l3-3 3 3"/>',
+  };
+
+  function icon(name, className) {
+    const span = el("span", `notes-icon${className ? ` ${className}` : ""}`);
+    span.setAttribute("aria-hidden", "true");
+    span.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
+    return span;
+  }
+
+  /* A button that is only a symbol says what it does on hover and to a
+   * screen reader. */
+  function iconButton(name, label, onClick, className) {
+    const node = button("", onClick, `note-icon-button${className ? ` ${className}` : ""}`);
+    node.append(icon(name));
+    node.title = label;
+    node.setAttribute("aria-label", label);
+    return node;
+  }
+
+  /* 32-bit FNV-1a, salted, so one name gives two unrelated numbers. */
+  function hash(text, salt) {
+    let value = (0x811c9dc5 ^ salt) >>> 0;
+    for (const char of text) {
+      value ^= char.codePointAt(0);
+      value = Math.imul(value, 0x01000193);
+    }
+    return value >>> 0;
+  }
+
+  /* Someone's picture, made from their account name as GitHub's default
+   * one is: a colour and a 5×5 pattern mirrored left to right, both from a
+   * hash. The same name gives the same picture on every page and visit;
+   * nothing is stored. */
+  function avatar(name) {
+    const span = el("span", "note-avatar");
+    span.setAttribute("aria-hidden", "true");
+    if (!name) return span;
+    let bits = hash(name, 0) & 0x7fff;
+    // An empty or full grid is no pattern at all.
+    if (bits === 0 || bits === 0x7fff) bits = hash(name, 7) & 0x7fff || 0x2a95;
+    const hue = hash(name, 0x9e3779b9) % 360;
+    const cells = [];
+    for (let column = 0; column < 3; column += 1) {
+      for (let row = 0; row < 5; row += 1) {
+        if (!(bits & (1 << (column * 5 + row)))) continue;
+        cells.push(`<rect x="${column + 0.5}" y="${row + 0.5}" width="1" height="1"/>`);
+        if (column < 2) cells.push(`<rect x="${4 - column + 0.5}" y="${row + 0.5}" width="1" height="1"/>`);
+      }
+    }
+    span.innerHTML = `<svg viewBox="0 0 6 6" shape-rendering="crispEdges" fill="hsl(${hue} 55% 50%)">${cells.join("")}</svg>`;
+    span.title = name;
+    return span;
+  }
+
+  /* -- A thread ----------------------------------------------------------- */
+
+  /* What an event is drawn with. */
+  function eventIcon(event) {
+    switch (event && event.type) {
+      case "resolved":
+        return "check";
+      case "reopened":
+        return "reopen";
+      case "converted":
+        return "convert";
+      case "renamed":
+        return "rename";
+      case "removed":
+        return "removed";
+      case "restored":
+        return "restored";
+      default:
+        return "revision";
+    }
+  }
+
+  /* One event, as a sentence: a list of strings and nodes. `byId` finds the
+   * entry an event is about, and `jump`, when given, makes that entry a
+   * link to it. */
+  function eventText(entry, byId, jump) {
     const who = entry.by || "Someone";
     const event = entry.event || {};
     const about = (id) => {
       const target = byId.get(id);
-      if (!target) return "a task";
-      return target.text ? `“${snippet(target.text, 50)}”` : "a deleted entry";
+      const words = !target ? "a task" : target.text ? `“${snippet(target.text, 50)}”` : "a deleted entry";
+      if (!jump || !target) return words;
+      const link = button(words, () => jump(id), "notes-link");
+      link.title = "Show it";
+      return link;
     };
     switch (event.type) {
       case "revised":
-        if (event.how === "added") return `${who} added the radargram (revision ${shortRevision(event.to)})`;
+        if (event.how === "added") return [`${who} added the radargram (revision ${shortRevision(event.to)})`];
         if (event.how === "discovered") {
-          return `A new revision appeared outside Ridal's server, such as from the command line (${shortRevision(event.to)})`;
+          return [`A new revision appeared outside Ridal's server, such as from the command line (${shortRevision(event.to)})`];
         }
-        return `${who} reprocessed the radargram (${shortRevision(event.from)} → ${shortRevision(event.to)})`;
+        return [`${who} reprocessed the radargram (${shortRevision(event.from)} → ${shortRevision(event.to)})`];
       case "renamed":
-        return `${who} changed its id from ${event.from}`;
+        return [`${who} changed its id from ${event.from}`];
       case "removed":
-        return `${who} removed the radargram`;
+        return [`${who} removed the radargram`];
       case "restored":
-        return `${who} restored these notes from the archive`;
+        return [`${who} restored these notes from the archive`];
       case "resolved":
-        return `${who} resolved ${about(event.entry)}`;
+        return [`${who} resolved `, about(event.entry)];
       case "reopened":
-        return `${who} reopened ${about(event.entry)}`;
+        return [`${who} reopened `, about(event.entry)];
       case "converted":
-        return `${who} made ${about(event.entry)} a ${event.to}`;
+        return [`${who} made `, about(event.entry), ` a ${event.to}`];
       default:
-        return `${who} changed something`;
+        return [`${who} changed something`];
     }
+  }
+
+  function eventLine(entry, byId, jump) {
+    const line = el("p", "notes-event");
+    line.dataset.entry = String(entry.id);
+    line.append(icon(eventIcon(entry.event)), timeOf(entry.at), " ", ...eventText(entry, byId, jump));
+    return line;
   }
 
   /* A run of reprocessings with nothing said between them, in one line:
@@ -145,6 +250,7 @@
     const summary = el("summary");
     const names = people.length > 2 ? `${people.slice(0, 2).join(", ")} and others` : people.join(" and ");
     summary.append(
+      icon("revision"),
       `${names} reprocessed ${run.length} times · latest `,
       timeOf(last.at),
       ` → ${shortRevision(last.event.to)}`,
@@ -153,7 +259,7 @@
     const list = el("ul");
     for (const entry of run) {
       const item = el("li");
-      item.append(timeOf(entry.at), " ", eventText(entry, byId));
+      item.append(timeOf(entry.at), " ", ...eventText(entry, byId));
       list.append(item);
     }
     box.append(list);
@@ -169,7 +275,74 @@
     return null;
   }
 
-  /* One thread, drawn into `host`: its entries and a composer.
+  /* The dark block over a reply, or over the composer while writing one:
+   * who said what, cut short. */
+  function quoteOf(target) {
+    const box = el("span", "note-quote-text");
+    if (!target) {
+      box.append(el("em", null, "An earlier entry"));
+    } else if (target.deleted) {
+      box.append(el("em", null, `Deleted by ${target.deleted.by}`));
+    } else {
+      box.append(el("strong", null, target.by || "Someone"), el("span", null, snippet(target.text, 140)));
+    }
+    return box;
+  }
+
+  /* An entry's ⋯ menu. Placed fixed, from its button, because the list it
+   * sits in scrolls and would clip it otherwise. */
+  function entryMenu(items) {
+    const menu = el("details", "site-menu note-menu");
+    const summary = el("summary", "note-icon-button");
+    summary.append(icon("more"));
+    summary.title = "More";
+    summary.setAttribute("aria-label", "More");
+    const list = el("ul");
+    for (const [label, onClick] of items) {
+      const item = el("li");
+      item.append(
+        button(label, () => {
+          menu.open = false;
+          onClick();
+        }, "note-menu-item"),
+      );
+      list.append(item);
+    }
+    menu.append(summary, list);
+    menu.addEventListener("toggle", () => {
+      if (!menu.open) return;
+      const at = summary.getBoundingClientRect();
+      list.style.position = "fixed";
+      list.style.right = "auto";
+      list.style.left = `${Math.max(8, at.right - list.offsetWidth)}px`;
+      const below = at.bottom + 4;
+      list.style.top = `${below + list.offsetHeight > window.innerHeight - 8 ? Math.max(8, at.top - 4 - list.offsetHeight) : below}px`;
+    });
+    return menu;
+  }
+
+  // One listener for every entry menu: app.js only knows the menus that
+  // were on the page when it loaded.
+  document.addEventListener(
+    "click",
+    (event) => {
+      for (const menu of document.querySelectorAll("details.note-menu[open]")) {
+        if (!menu.contains(event.target)) menu.open = false;
+      }
+    },
+    true,
+  );
+  document.addEventListener(
+    "scroll",
+    (event) => {
+      // A fixed menu would float away from its entry.
+      if (event.target.closest && event.target.closest(".note-menu")) return;
+      for (const menu of document.querySelectorAll("details.note-menu[open]")) menu.open = false;
+    },
+    true,
+  );
+
+  /* One thread, drawn into `host`: one feed, oldest first, and a composer.
    *
    * `options.readOnly` draws an archived thread with no composer and no
    * actions. `options.onChange` is told after every change, so a catalog
@@ -177,9 +350,11 @@
   function Thread(host, key, options = {}) {
     let data = null;
     let onlyOpen = false;
-    let replyTo = null;
     let editing = null;
+    let drawn = false;
     const draftKey = `ridal-notes-draft:${RIDAL.apiBase}:${key}`;
+    const replyKey = `${draftKey}:reply`;
+    let replyTo = Number(recall(replyKey)) || null;
 
     const list = el("div", "notes-list");
     const filterRow = el("label", "notes-filter checkbox");
@@ -195,7 +370,7 @@
     problem.setAttribute("role", "status");
 
     const composer = el("form", "notes-composer");
-    const replyLine = el("p", "hint notes-reply-to");
+    const replyLine = el("div", "note-quote notes-reply-to");
     replyLine.hidden = true;
     const blindLine = el(
       "p",
@@ -208,32 +383,36 @@
     text.placeholder = "Write a note… Markdown works. Ctrl+Enter posts it.";
     text.value = recall(draftKey) || "";
     text.addEventListener("input", () => remember(draftKey, text.value));
-    const asTaskRow = el("label", "checkbox notes-as-task");
-    const asTask = el("input");
-    asTask.type = "checkbox";
-    asTaskRow.append(asTask, " As a task");
-    const post = el("button", null, "Post");
+    const post = el("button", "notes-post", "Post");
     post.type = "submit";
+    const asTask = button("Create task", () => send("task"), "notes-create-task");
+    asTask.title = "Post it as a task, which someone can resolve";
     const status = el("span", "pick-status");
     const row = el("div", "notes-composer-row");
-    row.append(asTaskRow, post, status);
+    row.append(post, asTask, status);
     composer.append(replyLine, blindLine, text, row);
     composer.addEventListener("submit", (event) => {
       event.preventDefault();
-      send();
+      send("note");
     });
 
     // Typing here must not reach the page's shortcuts: picker.js takes
     // Ctrl+Z, Ctrl+S and Escape at the document, and a note is not a pick.
     host.addEventListener("keydown", (event) => {
-      if (event.target.matches && event.target.matches("textarea")) {
-        if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-          event.preventDefault();
-          if (event.target === text) send();
-          else event.target.form?.requestSubmit();
-        } else if (event.key === "Escape" && editing != null) {
+      if (event.key === "Escape") {
+        const menu = host.querySelector("details.note-menu[open]");
+        if (menu) {
+          menu.open = false;
+          menu.querySelector("summary").focus();
+        } else if (editing != null) {
           editing = null;
           render();
+        }
+      } else if (event.target.matches && event.target.matches("textarea")) {
+        if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          if (event.target === text) send("note");
+          else event.target.form?.requestSubmit();
         }
       }
       event.stopPropagation();
@@ -294,92 +473,139 @@
       return true;
     }
 
-    async function send() {
+    function setReplyTo(id) {
+      replyTo = id;
+      remember(replyKey, id == null ? "" : String(id));
+    }
+
+    async function send(kind) {
       const value = text.value.trim();
       if (!value || !data) return;
       post.disabled = true;
+      asTask.disabled = true;
       status.textContent = "Posting…";
-      const body = { text: value, kind: asTask.checked && replyTo == null ? "task" : "note" };
+      const body = { text: value, kind };
       if (replyTo != null) body.reply_to = replyTo;
       const posted = await act(threadUrl(key), "POST", body);
       post.disabled = false;
+      asTask.disabled = false;
       status.textContent = "";
       if (posted) {
         text.value = "";
         remember(draftKey, "");
-        asTask.checked = false;
-        replyTo = null;
+        setReplyTo(null);
         render();
+        list.scrollTop = list.scrollHeight;
         await markSeen();
       }
+    }
+
+    /* Show entry `id`, wherever it is in the feed, and mark it for a
+     * moment so the eye finds it. */
+    function jump(id) {
+      let node = list.querySelector(`[data-entry="${id}"]`);
+      if (!node && onlyOpen) {
+        onlyOpen = false;
+        filter.checked = false;
+        render();
+        node = list.querySelector(`[data-entry="${id}"]`);
+      }
+      if (!node) return;
+      node.scrollIntoView({ block: "center", behavior: "smooth" });
+      node.classList.remove("note-flash");
+      void node.offsetWidth;
+      node.classList.add("note-flash");
     }
 
     function entryUrl(entry, ...rest) {
       return threadUrl(key, "entries", String(entry.id), ...rest);
     }
 
+    /* A task's ✓: green while open and pressed to resolve, grey once
+     * resolved and pressed to reopen. Shown to everyone, pressable by
+     * whoever may. */
+    function resolveToggle(entry) {
+      const may = data.may;
+      const mine = entry.by === data.you;
+      if (!entry.resolved) {
+        const node = iconButton("check", "Resolve", () => act(entryUrl(entry, "resolve"), "POST"), "note-resolve");
+        if (!may.resolve || options.readOnly) {
+          node.disabled = true;
+          node.title = "Open task";
+        }
+        return node;
+      }
+      const node = iconButton("check", "Reopen", () => act(entryUrl(entry, "reopen"), "POST"), "note-resolve note-resolve-done");
+      const by = `Resolved by ${entry.resolved.by}`;
+      if (!(may.resolve || mine) || options.readOnly) {
+        node.disabled = true;
+        node.title = by;
+      } else {
+        node.title = `${by}. Reopen`;
+      }
+      node.setAttribute("aria-label", node.title);
+      return node;
+    }
+
     function actionsFor(entry) {
       const may = data.may;
       const mine = entry.by === data.you;
       const box = el("div", "notes-actions");
+      if (entry.kind === "task" && !entry.deleted) box.append(resolveToggle(entry));
       if (options.readOnly || entry.deleted) return box;
-      const topLevel = entry.reply_to == null;
-      if (topLevel && may.post) {
-        box.append(
-          button("Reply", () => {
-            replyTo = entry.id;
-            render();
-            text.focus();
-          }),
-        );
+      if (may.post) {
+        const reply = button("", () => {
+          setReplyTo(entry.id);
+          render();
+          text.focus();
+        }, "notes-action notes-reply");
+        reply.append(icon("reply"), "Reply");
+        box.append(reply);
       }
+      const items = [];
       if (mine && (may.post || may.blind)) {
-        box.append(
-          button("Edit", () => {
+        items.push([
+          "Edit",
+          () => {
             editing = entry.id;
             render();
-          }),
-        );
-      }
-      if (entry.kind === "task" && !entry.resolved && may.resolve) {
-        box.append(button("Resolve", () => act(entryUrl(entry, "resolve"), "POST")));
-      }
-      if (entry.kind === "task" && entry.resolved && (may.resolve || mine)) {
-        box.append(button("Reopen", () => act(entryUrl(entry, "reopen"), "POST")));
-      }
-      if (topLevel && (mine || may.moderate)) {
-        const to = entry.kind === "task" ? "note" : "task";
-        box.append(
-          button(`Make it a ${to}`, () => act(entryUrl(entry, "convert"), "POST", { kind: to })),
-        );
+          },
+        ]);
       }
       if (mine || may.moderate) {
-        box.append(
-          button("Delete", () => {
+        const to = entry.kind === "task" ? "note" : "task";
+        items.push([`Make it a ${to}`, () => act(entryUrl(entry, "convert"), "POST", { kind: to })]);
+        items.push([
+          "Delete",
+          () => {
             if (window.confirm("Delete this entry? A line saying you deleted it stays.")) {
               act(entryUrl(entry), "DELETE");
             }
-          }),
-        );
+          },
+        ]);
       }
+      if (items.length) box.append(entryMenu(items));
       return box;
     }
 
+    /* Editing in place: the text becomes a box, and Save and Cancel take
+     * the place of the entry's actions until it is done. */
     function editorFor(entry) {
       const form = el("form", "notes-edit");
       const area = el("textarea", "notes-text");
       area.rows = 3;
       area.value = entry.text;
-      const save = el("button", null, "Save");
+      const save = el("button", "notes-post", "Save");
       save.type = "submit";
-      form.append(
-        area,
+      const row = el("div", "notes-edit-row");
+      row.append(
         save,
         button("Cancel", () => {
           editing = null;
           render();
-        }),
+        }, "notes-cancel"),
       );
+      form.append(area, row);
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
         if (await act(entryUrl(entry), "PATCH", { text: area.value })) {
@@ -387,7 +613,10 @@
           render();
         }
       });
-      queueMicrotask(() => area.focus());
+      queueMicrotask(() => {
+        area.focus();
+        form.scrollIntoView({ block: "nearest" });
+      });
       return form;
     }
 
@@ -398,38 +627,42 @@
       const isNew = !options.readOnly && entry.id > data.seen && entry.by !== data.you;
       if (isNew) classes.push("note-new");
       const node = el("article", classes.join(" "));
-      node.id = `note-${entry.id}`;
+      node.dataset.entry = String(entry.id);
 
       const head = el("div", "note-head");
-      head.append(el("strong", null, entry.by || "Someone"), " ", timeOf(entry.at));
-      if (entry.kind === "task") {
-        head.append(
-          " ",
-          el(
-            "span",
-            entry.resolved ? "note-tag note-tag-done" : "note-tag note-tag-open",
-            entry.resolved ? `Resolved by ${entry.resolved.by}` : "Open task",
-          ),
-        );
-      }
-      if (isNew) head.append(" ", el("span", "note-tag note-tag-new", "New"));
+      const who = el("span", "note-who");
+      const kind = icon(entry.kind === "task" ? "task" : "note", `note-kind note-kind-${entry.kind}`);
+      kind.title = entry.kind === "task" ? "Task" : "Note";
+      kind.removeAttribute("aria-hidden");
+      kind.setAttribute("role", "img");
+      kind.setAttribute("aria-label", kind.title);
+      who.append(avatar(entry.by), el("strong", null, entry.by || "Someone"), kind, timeOf(entry.at));
+      if (isNew) who.append(el("span", "note-tag note-tag-new", "New"));
       if (entry.blind) {
         const tag = el("span", "note-tag", "Flagged");
         tag.title = "Posted by someone who does not read the notes here. They do not see replies.";
-        head.append(" ", tag);
+        who.append(tag);
       }
       if (entry.edited_at) {
         const tag = el("span", "note-tag note-tag-quiet", "edited");
         tag.title = absolute.format(new Date(entry.edited_at));
-        head.append(" ", tag);
+        who.append(tag);
       }
       if (current && entry.revision && entry.revision !== current && !entry.deleted) {
         const tag = el("span", "note-tag note-tag-quiet", "earlier revision");
         tag.title = `Written on revision ${shortRevision(entry.revision)}; the radargram has been reprocessed since.`;
-        head.append(" ", tag);
+        who.append(tag);
       }
+      head.append(who);
+      if (editing !== entry.id) head.append(actionsFor(entry));
       node.append(head);
 
+      if (entry.reply_to != null) {
+        const quote = button("", () => jump(entry.reply_to), "note-quote");
+        quote.title = "Show the original";
+        quote.append(icon("reply"), quoteOf(byId.get(entry.reply_to)));
+        node.append(quote);
+      }
       if (entry.deleted) {
         node.append(el("p", "note-deleted", `Deleted by ${entry.deleted.by}`));
       } else if (editing === entry.id) {
@@ -441,38 +674,28 @@
         body.innerHTML = entry.html;
         node.append(body);
       }
-      node.append(actionsFor(entry));
       return node;
     }
 
     function render() {
       if (!data) return;
+      // A feed that was read to its end stays at its end when it is drawn
+      // again; one scrolled back stays where it was.
+      const atEnd = !drawn || list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+      const scrolled = list.scrollTop;
       const entries = data.entries;
       const byId = new Map(entries.map((entry) => [entry.id, entry]));
-      const replies = new Map();
-      for (const entry of entries) {
-        if (entry.reply_to == null) continue;
-        if (!replies.has(entry.reply_to)) replies.set(entry.reply_to, []);
-        replies.get(entry.reply_to).push(entry);
-      }
       const current = currentRevision(entries);
-      const topLevel = entries.filter((entry) => entry.reply_to == null);
-      const hasTasks = topLevel.some((entry) => entry.kind === "task");
-      filterRow.hidden = !hasTasks;
+      filterRow.hidden = !entries.some((entry) => entry.kind === "task");
 
       list.replaceChildren();
       let run = [];
       const flush = () => {
-        if (run.length === 1) {
-          const line = el("p", "notes-event");
-          line.append(timeOf(run[0].at), " ", eventText(run[0], byId));
-          list.append(line);
-        } else if (run.length > 1) {
-          list.append(revisionRun(run, byId));
-        }
+        if (run.length === 1) list.append(eventLine(run[0], byId, jump));
+        else if (run.length > 1) list.append(revisionRun(run, byId));
         run = [];
       };
-      for (const entry of topLevel) {
+      for (const entry of entries) {
         if (onlyOpen && !(entry.kind === "task" && !entry.resolved && !entry.deleted)) continue;
         if (entry.kind === "event") {
           if (entry.event && entry.event.type === "revised" && entry.event.how !== "added") {
@@ -480,20 +703,11 @@
             continue;
           }
           flush();
-          const line = el("p", "notes-event");
-          line.append(timeOf(entry.at), " ", eventText(entry, byId));
-          list.append(line);
+          list.append(eventLine(entry, byId, options.readOnly ? null : jump));
           continue;
         }
         flush();
-        const node = noteNode(entry, current, byId);
-        const under = replies.get(entry.id) || [];
-        if (under.length) {
-          const box = el("div", "note-replies");
-          for (const reply of under) box.append(noteNode(reply, current, byId));
-          node.append(box);
-        }
-        list.append(node);
+        list.append(noteNode(entry, current, byId));
       }
       flush();
       if (!list.childElementCount) {
@@ -505,24 +719,26 @@
           ),
         );
       }
+      list.scrollTop = atEnd ? list.scrollHeight : scrolled;
+      drawn = true;
 
       // The composer says what posting here will do.
       const may = data.may;
       composer.hidden = options.readOnly || !(may.post || may.blind);
       blindLine.hidden = !may.blind;
-      asTaskRow.hidden = replyTo != null;
-      if (replyTo != null && byId.has(replyTo)) {
-        const target = byId.get(replyTo);
+      const target = replyTo != null ? byId.get(replyTo) : null;
+      if (target && !target.deleted && target.kind !== "event") {
         replyLine.replaceChildren(
-          `Replying to ${target.by}: “${snippet(target.text, 60)}” `,
-          button("Cancel", () => {
-            replyTo = null;
+          icon("reply"),
+          quoteOf(target),
+          iconButton("close", "Not a reply", () => {
+            setReplyTo(null);
             render();
-          }),
+          }, "note-quote-close"),
         );
         replyLine.hidden = false;
       } else {
-        replyTo = null;
+        if (replyTo != null) setReplyTo(null);
         replyLine.hidden = true;
       }
     }
@@ -533,7 +749,7 @@
   /* The one-line view of a thread: counts and the latest thing said. */
   function glance(data) {
     const said = data.entries.filter((entry) => entry.kind !== "event" && !entry.deleted);
-    const open = said.filter((entry) => entry.kind === "task" && !entry.resolved && entry.reply_to == null);
+    const open = said.filter((entry) => entry.kind === "task" && !entry.resolved);
     const unread = said.some((entry) => entry.id > data.seen && entry.by !== data.you);
     const parts = [];
     if (!said.length) parts.push(data.may.read ? "No notes yet" : "Nothing flagged");
@@ -554,8 +770,11 @@
     toggle.type = "button";
     toggle.setAttribute("aria-expanded", "false");
     const line = el("span", "notes-glance");
+    // On a phone the open box is a sheet over the page, like a chat: the
+    // feed scrolls on its own and the page under it stays put.
+    const close = iconButton("close", "Close the notes", () => setOpen(false), "notes-sheet-close");
     const bar = el("div", "notes-bar");
-    bar.append(toggle, line);
+    bar.append(toggle, line, close);
     const body = el("div", "notes-body");
     body.hidden = true;
     box.replaceChildren(bar, body);
@@ -578,6 +797,7 @@
     line.replaceChildren(glance(first));
     box.hidden = false;
 
+    const phone = window.matchMedia("(max-width: 40rem)");
     let timer = null;
     async function refresh() {
       const data = await thread.load();
@@ -590,7 +810,8 @@
       body.hidden = !open;
       toggle.setAttribute("aria-expanded", String(open));
       box.classList.toggle("notes-box-open", open);
-      remember(OPEN_KEY, open ? "1" : "");
+      document.documentElement.classList.toggle("notes-sheet-open", open);
+      if (!phone.matches) remember(OPEN_KEY, open ? "1" : "");
       clearInterval(timer);
       timer = null;
       if (!open) return;
@@ -603,7 +824,9 @@
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden && !body.hidden) refresh();
     });
-    if (window.location.hash === "#notes" || recall(OPEN_KEY) === "1") {
+    // Remembered open only where it sits beside the radargram: on a phone
+    // it would cover it on every visit.
+    if (window.location.hash === "#notes" || (!phone.matches && recall(OPEN_KEY) === "1")) {
       await setOpen(true);
       if (window.location.hash === "#notes") box.scrollIntoView({ block: "nearest" });
     }
@@ -673,15 +896,44 @@
       if (href) where.href = href;
       item.append(timeOf(entry.at), " ", where, " ");
       if (entry.kind === "event") {
-        item.append(el("span", "notes-event-inline", eventText(entry, byThread.get(thread))));
+        const words = el("span", "notes-event-inline");
+        words.append(icon(eventIcon(entry.event)), ...eventText(entry, byThread.get(thread)));
+        item.append(words);
       } else if (entry.deleted) {
         item.append(el("span", "note-deleted", `Deleted by ${entry.deleted.by}`));
       } else {
-        item.append(el("strong", null, entry.by), `: ${snippet(entry.text, 120)}`);
-        if (entry.kind === "task") {
-          item.append(" ", el("span", entry.resolved ? "note-tag note-tag-done" : "note-tag note-tag-open", entry.resolved ? "resolved" : "open task"));
-        }
+        const kind = icon(entry.kind === "task" ? "task" : "note", `note-kind note-kind-${entry.kind}`);
+        if (entry.resolved) kind.classList.add("note-kind-done");
+        kind.title = entry.kind === "task" ? (entry.resolved ? "Resolved task" : "Open task") : "Note";
+        item.append(avatar(entry.by), el("strong", null, entry.by), kind, ` ${snippet(entry.text, 120)}`);
       }
+      box.append(item);
+    }
+    return box;
+  }
+
+  /* The radargrams of a group's section on the page that have notes, with
+   * their counts, newest activity first. */
+  function groupRadargrams(section, summary) {
+    const byThread = new Map(((summary && summary.threads) || []).map((thread) => [thread.thread, thread]));
+    const rows = [];
+    for (const badge of section.querySelectorAll('[data-notes-badge^="radargram:"]')) {
+      const thread = byThread.get(badge.dataset.notesBadge);
+      if (!thread || !(thread.notes || thread.open_tasks)) continue;
+      const title = badge.closest(".card-heading")?.querySelector(".card-title")?.textContent.trim();
+      rows.push({ thread, href: badge.href, title: title || threadLabel(thread.thread) });
+    }
+    if (!rows.length) return el("p", "empty", "No radargram in this group has notes.");
+    rows.sort((a, b) => String(b.thread.last_activity || "").localeCompare(String(a.thread.last_activity || "")));
+    const box = el("ul", "notes-recent notes-group-radargrams");
+    for (const { thread, href, title } of rows) {
+      const item = el("li");
+      const link = el("a", "notes-recent-thread", title);
+      link.href = href;
+      const badge = el("span", "notes-badge");
+      fillBadge(badge, thread);
+      item.append(link, " ", badge);
+      if (thread.last_activity) item.append(" ", timeOf(thread.last_activity));
       box.append(item);
     }
     return box;
@@ -711,7 +963,7 @@
   /* The dialog for a group's or the project's notes. The project's also
    * has the recent activity of every thread and, for an administrator, the
    * archive of removed radargrams' notes. */
-  function openDialog(key, title, summary) {
+  function openDialog(key, title, summary, options = {}) {
     if (!dialog) {
       dialog = el("dialog", "notes-dialog");
       dialog.addEventListener("close", () => refreshCatalog());
@@ -743,6 +995,12 @@
       await thread.markSeen();
     };
     tab("thread", key === "project" ? "Project notes" : "Notes", drawThread);
+    if (key.startsWith("group:") && options.section) {
+      tab("radargrams", "Radargrams", (host) => {
+        host.append(el("p", "hint", "Notes on the radargrams in this group. Each opens in the viewer."));
+        host.append(groupRadargrams(options.section, summary));
+      });
+    }
     if (key === "project") {
       tab("recent", "Recent", async (host) => {
         host.append(el("p", "hint", "The latest in every thread you can read, newest first. Radargram threads open in the viewer."));
@@ -815,7 +1073,7 @@
       node.addEventListener("click", async () => {
         const key = node.dataset.notesOpen;
         const title = node.dataset.notesTitle ? `Notes on ${node.dataset.notesTitle}` : "Project notes";
-        openDialog(key, title, await refreshCatalog());
+        openDialog(key, title, await refreshCatalog(), { section: node.closest("section") });
       });
     }
   }

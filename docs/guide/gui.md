@@ -174,14 +174,18 @@ radargram, and **Process…** processes it again from its raw data (see
 ### Notes
 
 The **Notes** box beside the title holds what the team has said about the
-radargram: notes, tasks such as "this needs more gain", and replies to
-either. Tick **As a task** to post one that someone can resolve. Resolving
-greys a task out rather than closing it, and anyone who may resolve it, or
-its author, can reopen it. Each change to a task is written into the thread,
-and so is each new revision of the radargram, so a note written before a
-reprocessing is marked as being about an earlier revision. Several
-reprocessings in a row with nothing said between them are shown as one line,
-which opens to list them.
+radargram, as one feed in the order it happened: notes, tasks such as "this
+needs more gain", and each new revision of the radargram. **Post** adds a
+note and **Create task** a task that someone can resolve with its tick,
+which turns grey; pressing it again reopens the task. **Reply** quotes the
+entry you answer above what you write, as a chat app does, and clicking a
+quote goes to the original; the cross beside the quote while you write
+drops it. Edit, delete and making a note a task or back are under each
+entry's **⋯**. Each change to a task is written into the feed, with a link
+to the task. A note written before a reprocessing is marked as being about
+an earlier revision. Several reprocessings in a row with nothing
+said between them are shown as one line, which opens to list them. On a
+phone the notes open over the whole page.
 
 Text is Markdown. **Ctrl+Enter** posts, and what you are writing is kept if
 you leave the page. A thread is read again every 30 seconds while the box is
@@ -196,7 +200,8 @@ but not the replies.
 
 In the catalog, a radargram with notes shows how many, or how many tasks are
 open, with a dot for something new. Each group and the project have threads
-of their own under **Notes**. The project's also has **Recent**, the latest
+of their own under **Notes**. A group's also has **Radargrams**, the
+radargrams in it with notes, each linked to its viewer. The project's also has **Recent**, the latest
 in every thread, and for an administrator **Archived**, the notes of removed
 radargrams, which can be restored once the radargram is back.
 
