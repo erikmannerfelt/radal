@@ -40,7 +40,7 @@ use super::needs::{Needs, Who};
 use super::routes::{entry_path, ApiError, ErrorBody};
 use crate::identity::{RadargramId, UserId};
 use crate::project::roles::Role;
-use crate::project::{audit, transfer, Project};
+use crate::project::{audit, notes, transfer, Project};
 
 /// How long an opened viewer counts as someone working on a radargram.
 const OPENED_FOR: chrono::TimeDelta = chrono::TimeDelta::hours(24);
@@ -498,6 +498,11 @@ pub(super) async fn transfer_interpretations(
     );
 
     let removed = if request.remove_source {
+        // A rename, so the notes move too (#587), before the removal would
+        // archive them. Not when the old id stays: the picks moved, but
+        // what was said about that radargram is still about it.
+        notes::move_thread(store, &from, &to, caller.display_name(), &notes::now())
+            .map_err(|e| ApiError::internal("transfer_failed", e.to_string()))?;
         Some(super::lifecycle_routes::remove_locked(
             &state,
             project,

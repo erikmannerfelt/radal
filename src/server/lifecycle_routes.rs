@@ -41,7 +41,7 @@ use crate::identity::RadargramId;
 use crate::io::RidalNetcdfKind;
 use crate::project::revisions::{self, ledger};
 use crate::project::roles::Role;
-use crate::project::{audit, interpretations, overrides};
+use crate::project::{audit, interpretations, notes, overrides};
 
 /// How much of an upload is read before the size cap is consulted again.
 ///
@@ -422,6 +422,23 @@ pub(super) fn install_locked(
             meta.radargram_id
         );
     }
+    // Before the rediscovery, which would otherwise find the revision
+    // unrecorded and record it as nobody's (#587). Best effort, like the
+    // ledger: the file is installed.
+    if let Err(e) = notes::record_revision(
+        project.documents(),
+        &meta.radargram_id,
+        None,
+        &revision_id,
+        notes::Arrival::Added,
+        caller.display_name(),
+        &notes::now(),
+    ) {
+        eprintln!(
+            "Warning: could not record the arrival of '{}' in its notes: {e}",
+            meta.radargram_id
+        );
+    }
 
     state.rediscover().or_internal("rediscover_failed")?;
 
@@ -558,6 +575,15 @@ pub(super) fn remove_locked(
     let archive = interpretations::archive_all(project.documents(), &id, &at)
         .or_internal("archive_failed")?;
     let archived = archive.moved;
+    // Its notes go with its picks (#587), for the same reason: a different
+    // file under this id later must not inherit a discussion of this one.
+    notes::archive(
+        project.documents(),
+        &id,
+        caller.display_name(),
+        &notes::now(),
+    )
+    .or_internal("archive_failed")?;
     // Left in place because the filename is not a valid user id (#213). Said
     // out loud, because the point of archiving is that no orphan stays behind
     // to reattach to a different radargram under the same id.

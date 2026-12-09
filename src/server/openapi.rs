@@ -261,6 +261,15 @@ const PATH_PARAMETERS: &[(&str, &str)] = &[
         "An archive entry: the removal or archiving that put the interpretation there, as a summary row's `removal` gives it.",
     ),
     ("item", "A derived item's id."),
+    (
+        "thread",
+        "A notes thread: `project`, `group:<id>` or `radargram:<id>`.",
+    ),
+    ("entry", "An entry in a notes thread, by its id."),
+    (
+        "archive",
+        "An archived notes thread: when its radargram was removed, as the archive listing gives it.",
+    ),
 ];
 
 /// The `{name}`s in a path, in order.

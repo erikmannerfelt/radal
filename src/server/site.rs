@@ -2636,6 +2636,7 @@ async fn list_members(
         members: set.members.iter().map(member_json).collect(),
         require_auth_to_read: set.require_auth_to_read,
         anonymous_download: set.anonymous_download,
+        notes_read_role: set.notes_read_role(),
         configured,
         has_admin: set.has_admin(),
         roles: Role::ALL.to_vec(),
@@ -2975,6 +2976,9 @@ pub struct AccessBody {
     /// What someone not signed in may download.
     #[serde(default)]
     anonymous_download: Option<String>,
+    /// The role that reads notes (#587): `viewer`, `picker` or `operator`.
+    #[serde(default)]
+    notes_read_role: Option<String>,
 }
 
 /// The project's read and anonymous-download policy.
@@ -3006,6 +3010,21 @@ async fn put_project_access(
         .map(DownloadScope::parse)
         .transpose()
         .map_err(|e| ApiError::bad_request("invalid_download_scope", e))?;
+    let notes_read_role = body
+        .notes_read_role
+        .as_deref()
+        .map(Role::parse)
+        .transpose()
+        .map_err(|e| ApiError::bad_request("invalid_role", e))?;
+    if notes_read_role == Some(Role::Admin) {
+        // Operators resolve tasks and answer blind posts, so they always
+        // read; a stricter setting would read as one it is not.
+        return Err(ApiError::bad_request(
+            "invalid_role",
+            "Notes are read by operators at least, so the notes role is \
+             'viewer', 'picker' or 'operator'.",
+        ));
+    }
 
     let set = members::update(project.documents(), |set| {
         if let Some(require) = body.require_auth_to_read {
@@ -3013,6 +3032,9 @@ async fn put_project_access(
         }
         if let Some(scope) = anonymous_download {
             set.anonymous_download = scope;
+        }
+        if let Some(role) = notes_read_role {
+            set.notes_read_role = Some(role);
         }
         Ok(set.clone())
     })
@@ -3025,15 +3047,17 @@ async fn put_project_access(
             key.as_str(),
         )
         .note(format!(
-            "require_auth_to_read={}, anonymous_download={}",
+            "require_auth_to_read={}, anonymous_download={}, notes_read_role={}",
             set.require_auth_to_read,
-            set.anonymous_download.as_str()
+            set.anonymous_download.as_str(),
+            set.notes_read_role()
         )),
     );
 
     Ok(Json(AccessPolicy {
         require_auth_to_read: set.require_auth_to_read,
         anonymous_download: set.anonymous_download,
+        notes_read_role: set.notes_read_role(),
     }))
 }
 
@@ -3835,6 +3859,8 @@ pub(super) struct MemberList {
     require_auth_to_read: bool,
     /// What someone not signed in may download.
     anonymous_download: DownloadScope,
+    /// The role that reads notes (#587).
+    notes_read_role: Role,
     /// Whether the project has a membership file at all.
     configured: bool,
     /// Whether any member is an `admin`.
@@ -3862,6 +3888,8 @@ pub(super) struct InvitedMember {
 pub(super) struct AccessPolicy {
     require_auth_to_read: bool,
     anonymous_download: DownloadScope,
+    /// The role that reads notes (#587).
+    notes_read_role: Role,
 }
 
 /// `GET /api/v1/accounts`: every account.

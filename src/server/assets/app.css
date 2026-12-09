@@ -31,6 +31,9 @@
   --color-danger-bg: #fbe4e1;
   --color-danger-border: #c2452f;
   --color-danger-text: #6d1f14;
+  /* Done: a resolved task's tick (#587). Green, apart from warning's
+   * yellow, which marks a task still to do. */
+  --color-done: #2e7d3c;
 
   /* Map-popup background. PFA_website's style.css:632-637 uses
    * rgba(255,255,255,0.3) + backdrop-filter blur, ported faithfully in
@@ -181,6 +184,7 @@
     --color-danger-bg: #3d1a14;
     --color-danger-border: #b04a34;
     --color-danger-text: #f5cfc7;
+    --color-done: #62c072;
     --color-popup-bg: rgb(30 32 36 / 92%);
   }
 }
@@ -201,6 +205,7 @@
   --color-danger-bg: #3d1a14;
   --color-danger-border: #b04a34;
   --color-danger-text: #f5cfc7;
+  --color-done: #62c072;
   --color-popup-bg: rgb(30 32 36 / 92%);
   color-scheme: dark;
 }
@@ -4223,4 +4228,600 @@ pre.steps-highlight {
 
 #profile-dialog [hidden] {
   display: none !important;
+}
+
+/* Notes (#587). The viewer's box sits beside the title and its controls,
+   in the room the row of buttons leaves, and drops below them when there
+   is none. Resolved tasks only go grey: anyone who may resolve may reopen,
+   so resolving is a mark, not an end. */
+.viewer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2) var(--space-4);
+}
+
+.viewer-head-main {
+  flex: 1 1 32rem;
+  min-width: 0;
+}
+
+.notes-box {
+  flex: 0 1 26rem;
+  min-width: min(100%, 18rem);
+  max-width: 100%;
+  box-sizing: border-box;
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--text-sm);
+}
+
+.notes-box-open {
+  flex-basis: 32rem;
+}
+
+.notes-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.notes-glance {
+  min-width: 0;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.notes-latest {
+  font-style: italic;
+}
+
+.notes-body {
+  margin-top: var(--space-2);
+}
+
+/* The page's buttons are styled by where they sit; these sit in the notes,
+   and look like the group headings' own. */
+.notes-open,
+.notes-box button,
+.notes-dialog button {
+  cursor: pointer;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: inherit;
+}
+
+.notes-open:hover,
+.notes-box button:hover,
+.notes-dialog button:hover {
+  border-color: var(--color-accent);
+}
+
+.notes-box button.notes-action,
+.notes-dialog button.notes-action {
+  padding: 0 var(--space-2);
+  font-size: 0.75rem;
+  font-weight: normal;
+}
+
+.notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 16rem;
+  overflow-y: auto;
+  /* Reaching the end of the feed must not start scrolling the page. */
+  overscroll-behavior: contain;
+  padding-right: var(--space-1);
+}
+
+.note {
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid var(--color-border-strong);
+  background: var(--color-surface);
+}
+
+.note-task {
+  border-left-color: var(--color-warning-border);
+}
+
+.note-resolved {
+  border-left-color: var(--color-border);
+  opacity: 0.7;
+}
+
+.note-new {
+  border-left-color: var(--color-accent);
+}
+
+.note-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.note-body {
+  overflow-wrap: anywhere;
+}
+
+.note-body p {
+  margin: var(--space-1) 0;
+}
+
+.note-tag {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.note-tag-new {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-surface);
+}
+
+.note-tag-quiet {
+  border-style: dashed;
+}
+
+/* Where a quote or an event's link led. */
+.note-flash {
+  animation: note-flash 1.6s ease-out;
+}
+
+@keyframes note-flash {
+  from {
+    background: var(--color-warning-bg);
+  }
+}
+
+.note-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.notes-icon {
+  display: inline-flex;
+  flex: none;
+  width: 1.2em;
+  height: 1.2em;
+  vertical-align: -0.2em;
+}
+
+.notes-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.note-kind {
+  color: var(--color-text-muted);
+}
+
+.note-kind-task {
+  color: var(--color-warning-border);
+}
+
+.note-kind-done {
+  color: var(--color-text-muted);
+}
+
+.note-avatar {
+  display: inline-flex;
+  flex: none;
+  width: 1.4em;
+  height: 1.4em;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  vertical-align: middle;
+  overflow: hidden;
+}
+
+.note-avatar svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* The quoted entry above a reply, and above the composer while writing
+ * one: a link back to the original. Smaller, muted and cut to two lines,
+ * with a bar and a name in the author's colour (`--person-hue`, the hue
+ * of their picture), so the reply under it is what reads first. */
+.notes-box button.note-quote,
+.notes-dialog button.note-quote,
+.note-quote {
+  --person-color: hsl(var(--person-hue, 200) 45% 40%);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  box-sizing: border-box;
+  margin: var(--space-1) 0;
+  padding: 0.15rem var(--space-2);
+  border: none;
+  border-left: 3px solid var(--person-color);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--color-surface-sunken) 55%, transparent);
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+  font-weight: normal;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.notes-box button.note-quote:hover,
+.notes-dialog button.note-quote:hover {
+  background: var(--color-surface-sunken);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .note-quote {
+    --person-color: hsl(var(--person-hue, 200) 55% 68%);
+  }
+}
+
+:root[data-theme="dark"] .note-quote {
+  --person-color: hsl(var(--person-hue, 200) 55% 68%);
+}
+
+.note-quote-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.note-quote-who {
+  color: var(--person-color);
+  font-weight: 600;
+}
+
+.note-quote-said {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.notes-box button.note-icon-button,
+.notes-dialog button.note-icon-button,
+.note-menu > summary.note-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.15rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 1;
+}
+
+.notes-box button.note-icon-button:hover:not(:disabled),
+.notes-dialog button.note-icon-button:hover:not(:disabled),
+.note-menu > summary.note-icon-button:hover,
+.note-menu[open] > summary.note-icon-button {
+  border-color: var(--color-border-strong);
+}
+
+.notes-box button.note-icon-button:disabled,
+.notes-dialog button.note-icon-button:disabled {
+  cursor: default;
+}
+
+.note-icon-button .notes-icon {
+  width: 1.4em;
+  height: 1.4em;
+}
+
+.note-resolve .notes-icon {
+  width: 1.6em;
+  height: 1.6em;
+}
+
+/* A task's tick: green to resolve it, grey once it is. */
+.notes-box button.note-resolve,
+.notes-dialog button.note-resolve {
+  color: var(--color-done);
+}
+
+.notes-box button.note-resolve-done,
+.notes-dialog button.note-resolve-done {
+  color: var(--color-text-muted);
+}
+
+.notes-box button.note-resolve-done svg circle,
+.notes-dialog button.note-resolve-done svg circle {
+  fill: var(--color-surface-sunken);
+}
+
+.notes-box button.note-resolve:disabled:not(.note-resolve-done),
+.notes-dialog button.note-resolve:disabled:not(.note-resolve-done) {
+  color: var(--color-warning-border);
+}
+
+.notes-reply .notes-icon {
+  margin-right: 0.2em;
+}
+
+.note-menu > summary::before {
+  content: none;
+}
+
+.note-menu > ul {
+  min-width: 9rem;
+}
+
+/* Beats `.notes-box button`: these are menu items, as in every other
+ * menu. */
+.notes-box .note-menu > ul button,
+.notes-dialog .note-menu > ul button {
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.notes-box .note-menu > ul button:hover,
+.notes-dialog .note-menu > ul button:hover {
+  background: var(--color-surface-sunken);
+}
+
+.notes-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Beats `.notes-box button`, which would make it look like a button. */
+.notes-box button.notes-link,
+.notes-dialog button.notes-link {
+  padding: 0;
+  border: none;
+  font-weight: normal;
+}
+
+.note-deleted {
+  margin: var(--space-1) 0;
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.notes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.note-head {
+  justify-content: space-between;
+}
+
+.notes-event {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+}
+
+.notes-event .notes-icon,
+.notes-run summary .notes-icon,
+.notes-event-inline .notes-icon {
+  margin-right: 0.3em;
+}
+
+.notes-run summary {
+  cursor: pointer;
+}
+
+.notes-run ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}
+
+.notes-time {
+  color: var(--color-text-muted);
+}
+
+.notes-filter {
+  font-size: 0.8rem;
+}
+
+.notes-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+.notes-composer p {
+  margin: 0;
+}
+
+.notes-text {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+}
+
+.notes-composer-row,
+.notes-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.notes-edit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.notes-box .notes-reply-to,
+.notes-dialog .notes-reply-to {
+  align-items: center;
+  margin: 0;
+}
+
+.notes-box button.note-quote-close,
+.notes-dialog button.note-quote-close {
+  margin-left: auto;
+}
+
+/* Yellow, as a task is everywhere else. */
+.notes-box button.notes-create-task,
+.notes-dialog button.notes-create-task {
+  border-color: var(--color-warning-border);
+  color: var(--color-warning-text);
+}
+
+.notes-box button.notes-create-task:hover,
+.notes-dialog button.notes-create-task:hover {
+  background: var(--color-warning-bg);
+}
+
+.notes-box button.notes-sheet-close {
+  display: none;
+}
+
+/* On a phone an open box is a sheet over the whole page, as a chat is:
+ * the feed scrolls between the bar and the composer, and the page under
+ * it does not move. */
+@media (max-width: 40rem) {
+  .notes-box.notes-box-open {
+    position: fixed;
+    inset: 0;
+    z-index: 1300;
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    border-radius: 0;
+  }
+
+  .notes-box-open .notes-bar {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+
+  .notes-box-open .notes-glance {
+    flex: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .notes-box-open .notes-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .notes-box-open .notes-list {
+    flex: 1;
+    max-height: none;
+    min-height: 0;
+  }
+
+  .notes-box.notes-box-open button.notes-sheet-close {
+    display: inline-flex;
+    margin-left: auto;
+  }
+
+  html.notes-sheet-open,
+  html.notes-sheet-open body {
+    overflow: hidden;
+  }
+}
+
+.notes-badge {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.card-heading .notes-badge {
+  margin-left: auto;
+}
+
+.notes-badge-tasks {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+}
+
+.notes-badge-unread::before {
+  content: "";
+  display: inline-block;
+  width: 0.5em;
+  height: 0.5em;
+  margin-right: 0.3em;
+  border-radius: 50%;
+  background: var(--color-accent);
+  vertical-align: middle;
+}
+
+.notes-dialog {
+  width: min(44rem, 92vw);
+}
+
+.notes-dialog .notes-list {
+  max-height: 50vh;
+}
+
+.notes-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+
+.notes-tab[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  font-weight: 600;
+}
+
+.notes-recent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.notes-close {
+  margin-top: var(--space-3);
 }

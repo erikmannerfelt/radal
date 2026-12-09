@@ -786,8 +786,8 @@
         <form id="access-form" class="settings-form" novalidate>
           <h3>People who are not signed in</h3>
           <p class="hint">
-            This is the only part of Access with a Save button: it is one
-            setting for the whole project, rather than a change to
+            This is the only part of Access with a Save button: these are
+            settings for the whole project, rather than a change to
             somebody in particular.
           </p>
           <label class="settings-field checkbox">
@@ -805,6 +805,22 @@
             <span class="hint">
               What someone who is not signed in may download, when reading
               is public.
+            </span>
+          </label>
+          <h3>Notes</h3>
+          <label class="settings-field">
+            <span class="settings-label">Notes are read by</span>
+            <select id="notes-read-role">
+              <option value="operator">Operators and administrators</option>
+              <option value="picker">Pickers and above</option>
+              <option value="viewer">Everyone with an account here</option>
+            </select>
+            <span class="hint">
+              Notes and tasks on radargrams, groups and the project. Someone
+              who reads what others think of a radargram no longer picks it
+              independently, so by default only operators do. Viewers only
+              ever read. A picker who does not read notes can still flag
+              something on a radargram, without seeing the replies.
             </span>
           </label>
           <button type="submit">Save</button>

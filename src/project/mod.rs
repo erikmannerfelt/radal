@@ -89,6 +89,7 @@ pub mod jsonl;
 pub mod layers;
 pub mod members;
 pub mod migrate;
+pub mod notes;
 pub mod overlays;
 pub mod overrides;
 pub mod pick_summary;

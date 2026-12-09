@@ -250,6 +250,12 @@ pub struct Caller {
     pub visible: bool,
     /// What this caller may actually do here and now.
     pub role: Role,
+    /// The role they read as: what the membership (and any token) grants,
+    /// before a read-only server or an archived project caps [`Self::role`]
+    /// at `viewer`. Only reading notes (#587) asks for it: an operator on a
+    /// read-only server can change nothing, but can still read what the
+    /// team said about the radargram in front of them.
+    pub reader_role: Role,
     pub download: DownloadScope,
     /// Set when [`Self::role`] is capped below what the membership grants,
     /// so a refusal can explain which of the two reasons it was.
@@ -428,6 +434,7 @@ pub fn local_caller(has_project: bool, read_only: bool) -> Caller {
             server_admin: false,
             visible: true,
             role: Role::Viewer,
+            reader_role: Role::Viewer,
             download: DownloadScope::All,
             cap: Some(RoleCap::NotAProject),
             token: None,
@@ -445,6 +452,7 @@ pub fn local_caller(has_project: bool, read_only: bool) -> Caller {
         server_admin: false,
         visible: true,
         role,
+        reader_role: Role::Operator,
         download: DownloadScope::All,
         cap,
         token: None,
@@ -533,6 +541,7 @@ pub fn project_caller(
         server_admin: identity.server_admin,
         visible,
         role,
+        reader_role: granted,
         download,
         cap,
         token,
@@ -910,6 +919,7 @@ mod tests {
             server_admin: false,
             visible: true,
             role: Role::Viewer,
+            reader_role: Role::Viewer,
             download: DownloadScope::All,
             cap: None,
             token: None,
@@ -965,6 +975,7 @@ mod tests {
             server_admin: false,
             visible: true,
             role: Role::Viewer,
+            reader_role: Role::Viewer,
             download: DownloadScope::None,
             cap: None,
             token: None,
@@ -1009,6 +1020,7 @@ mod tests {
             server_admin: false,
             visible: true,
             role: Role::Viewer,
+            reader_role: Role::Viewer,
             download: DownloadScope::Results,
             cap: Some(RoleCap::Token),
             token: Some(token),

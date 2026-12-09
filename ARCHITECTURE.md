@@ -398,6 +398,56 @@ time is renewed by the transfer itself) or opened the viewer
 naming them only to admins, and the dialog asks for the id to be retyped
 when anyone but the caller was active.
 
+## Notes (#587)
+
+Notes and tasks attached to a radargram, a group or the project
+(`project::notes`, served by `server::notes_routes`). Each anchor has one
+thread, a JSON document under `notes/`, changed by `notes::update`: a
+read-modify-write under a process-wide lock, retried on a store conflict
+for writers in another process. Not JSON Lines: `jsonl` rotates and forgets.
+
+- **Reading is a role, not a download scope.** Notes are a departure from
+  independent picking, so `MemberSet::notes_read_role` (operator unless an
+  admin chooses `picker` or `viewer`) decides who reads. A viewer who reads
+  never writes. Someone below it who may pick posts *blind*: to a
+  radargram, not as a reply, and sees afterwards only their own posts and
+  their resolution (`notes::Sight`). Replies to a blind post are hidden from its
+  author on purpose, so the operators can agree before answering.
+- **Reading survives a role cap.** A read-only server or an archived
+  project caps `Caller::role` at viewer; `Caller::reader_role` is the role
+  before that cap, and is what notes read at. Nothing else uses it.
+- **A thread is one flat feed.** A reply is an ordinary entry, note or
+  task, that quotes the one it answers (`reply_to`), as a chat app quotes,
+  rather than nesting under it. Nested replies hid the order things
+  happened in: a task, a reprocessing and the reply that closed the task
+  read as two separate places.
+- **Changes to a task are events in the thread** (`Event::Resolved`,
+  `Reopened`, `Converted`). Any operator may resolve because resolving is
+  visible and reversible; only the author edits their words.
+- **A radargram's thread is its history.** `notes::record_revision` is
+  called where the server installs a revision (`install_locked`,
+  `commit_replacement`) *before* it rediscovers the catalog, with who did
+  it. Discovery (`AppState::register_current_revisions`) then records only
+  a revision the ledger had never heard of that replaced one it had: a file
+  written on the command line, named as nobody's. A radargram seen for the
+  first time is not recorded, so a project started over a directory of
+  files does not open with a line in every thread. `record_revision` writes
+  nothing when the thread is already at that revision.
+- **The thread follows the radargram, as picks do.** A rename
+  (`transfer` with `remove_source`) moves it with `notes::move_thread`,
+  which also moves everyone's place in it. A removal archives it to
+  `notes/archived/<id>/<removal>.json`, ending with a `removed` event, so a
+  different file under the same id starts afresh; an admin restores it
+  once the radargram is back, ahead of anything written since, with ids
+  renumbered so replies and events still point at their entries.
+- **Unread is per person** (`notes/seen/<user>.json`, the last entry id
+  read per thread), not a preference: it is written whenever a thread is
+  opened. Events never make a thread unread, so a batch reprocessing does
+  not light up the catalog. The summary and recent lists read every thread;
+  they are small documents, and nothing caches them yet.
+- **Timestamps are one form** (`notes::now`: UTC, seconds, `Z`), so the
+  recent list can sort them as text.
+
 ## Raw data and sources (#382)
 
 `project::raw` keeps raw files under `ridal_data/raw/files/<aa>/<blake3>`,

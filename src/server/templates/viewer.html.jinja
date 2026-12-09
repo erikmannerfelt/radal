@@ -6,6 +6,12 @@
       in rather than silently resetting to the default. -#}
   <p><a class="back-link" href="{{ page_base|safe }}/?profile={{ active_profile }}#card-{{ radargram_id }}">
     <span aria-hidden="true">&larr;</span> Back to catalog</a></p>
+  {#- The title, its facts and the controls on the left; notes on the right
+      (#587), in the room the row of buttons leaves beside it, and below
+      them on a narrow screen. Hidden until notes.js has asked whether this
+      person sees notes here, which is the project's setting. -#}
+  <div class="viewer-head">
+  <div class="viewer-head-main">
   <h1>{{ effective_label }}{% if group_name %} (Group: {{ group_name }}){% endif %}</h1>
   <table class="meta">
     <tr>
@@ -196,6 +202,12 @@
     <a class="docs-help" href="{{ docs_base|safe }}guide/gui.html"
        target="_blank" rel="noopener" title="The viewer in the documentation">?</a>
     <span id="cursor-readout"></span>
+  </div>
+  </div>
+  {% if project and current_user %}
+  <aside class="notes-box" id="notes-box" data-notes-thread="radargram:{{ radargram_id }}"
+         aria-label="Notes on this radargram" hidden></aside>
+  {% endif %}
   </div>
 
   {#- Where a failed download explains itself, rather than the browser
@@ -767,4 +779,5 @@
 <script src="/static/radargram_edit.js"></script>
 <script src="/static/figure.js"></script>
 <script src="/static/profile_editor.js"></script>
+<script src="/static/notes.js"></script>
 {% endblock %}
