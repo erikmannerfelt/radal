@@ -42,15 +42,18 @@
 //! new thread rather than inheriting one about other data. An administrator
 //! can restore an archived thread ([`restore`]).
 //!
-//! Replies are one level deep: a reply names a top-level note or task as
-//! its `parent`, and is itself always a note.
+//! A thread is one feed in time order, with no nesting: a reply is an
+//! entry like any other that quotes the note or task it answers
+//! (`reply_to`), as in a chat. A reply can itself be replied to, and can
+//! be a task. Kept flat so that "task opened, radargram reprocessed, task
+//! answered and resolved" reads top to bottom in the order it happened.
 //!
 //! # Who sees what
 //!
 //! Notes are a deliberate departure from independent picking, so reading
 //! them is a role the project's administrator sets
 //! ([`super::members::MemberSet::notes_read_role`]). Someone below it who
-//! may still pick can post *blind*: to a radargram, top-level, and seeing
+//! may still pick can post *blind*: to a radargram, not as a reply, and seeing
 //! afterwards only their own posts and whether each is resolved. Replies to
 //! a blind post are not shown to its author, so the people who read notes
 //! can discuss it before answering. [`Sight`] is that rule, applied to
@@ -240,9 +243,9 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub by: String,
     pub kind: Kind,
-    /// The note or task this replies to.
+    /// The note or task this replies to, which it quotes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent: Option<u64>,
+    pub reply_to: Option<u64>,
     /// Markdown. Empty for an event, and for an entry that was deleted.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
@@ -294,7 +297,7 @@ pub struct Post {
     pub by: String,
     pub at: String,
     pub kind: Kind,
-    pub parent: Option<u64>,
+    pub reply_to: Option<u64>,
     pub text: String,
     pub revision: Option<String>,
     pub blind: bool,
@@ -399,7 +402,7 @@ impl Thread {
         let shift = |id: u64| id + offset;
         for mut entry in other.entries {
             entry.id = shift(entry.id);
-            entry.parent = entry.parent.map(shift);
+            entry.reply_to = entry.reply_to.map(shift);
             entry.event = entry.event.map(|event| match event {
                 Event::Resolved { entry } => Event::Resolved {
                     entry: shift(entry),
@@ -424,7 +427,7 @@ impl Thread {
             at: at.to_string(),
             by: by.to_string(),
             kind: Kind::Event,
-            parent: None,
+            reply_to: None,
             text: String::new(),
             revision: None,
             blind: false,
@@ -441,26 +444,23 @@ impl Thread {
             return Err(refused("invalid_kind", "Only Ridal writes events."));
         }
         let text = checked_text(&post.text)?;
-        if let Some(parent) = post.parent {
-            let replied = self.get(parent).ok_or(NotesError::NoSuchEntry(parent))?;
-            if replied.kind == Kind::Event || replied.parent.is_some() {
+        if let Some(quoted) = post.reply_to {
+            let replied = self.get(quoted).ok_or(NotesError::NoSuchEntry(quoted))?;
+            if replied.kind == Kind::Event {
                 return Err(refused(
-                    "invalid_parent",
-                    "Replies go to a top-level note or task.",
+                    "invalid_reply",
+                    "Replies quote a note or task, not something Ridal recorded.",
                 ));
             }
             if replied.deleted.is_some() {
                 return Err(refused(
-                    "invalid_parent",
+                    "invalid_reply",
                     "That entry was deleted, so it cannot be replied to.",
                 ));
             }
-            if post.kind != Kind::Note {
-                return Err(refused("invalid_kind", "A reply is always a note."));
-            }
             if post.blind {
                 return Err(refused(
-                    "invalid_parent",
+                    "invalid_reply",
                     "A post by someone who cannot read the thread is never a reply.",
                 ));
             }
@@ -471,7 +471,7 @@ impl Thread {
             at: post.at,
             by: post.by,
             kind: post.kind,
-            parent: post.parent,
+            reply_to: post.reply_to,
             text,
             revision: post.revision,
             blind: post.blind,
@@ -517,7 +517,7 @@ impl Thread {
         Ok(())
     }
 
-    /// Make a top-level note a task, or a task a note. A task that becomes
+    /// Make a note a task, or a task a note. A task that becomes
     /// a note loses its resolution, so nothing can sit resolved and hidden
     /// as a note.
     pub fn convert(&mut self, id: u64, to: Kind, by: &str, at: &str) -> Result<(), NotesError> {
@@ -525,10 +525,10 @@ impl Thread {
             return Err(refused("invalid_kind", "Only Ridal writes events."));
         }
         let entry = self.get_mut(id)?;
-        if !entry.is_said() || entry.parent.is_some() {
+        if !entry.is_said() {
             return Err(refused(
                 "not_convertible",
-                "Only a top-level note or task can be converted.",
+                "Only a note or task that is still there can be converted.",
             ));
         }
         if entry.kind == to {
@@ -580,7 +580,7 @@ impl Thread {
 pub enum Sight {
     /// Everything: they may read notes.
     All,
-    /// Their own top-level posts and nothing else: someone who may post
+    /// Their own posts that are not replies, and nothing else: someone who may post
     /// blind but not read (#587).
     OwnPosts(String),
 }
@@ -590,7 +590,7 @@ impl Sight {
         match self {
             Sight::All => true,
             Sight::OwnPosts(user) => {
-                &entry.by == user && entry.parent.is_none() && entry.kind != Kind::Event
+                &entry.by == user && entry.reply_to.is_none() && entry.kind != Kind::Event
             }
         }
     }
@@ -1030,7 +1030,7 @@ mod tests {
             by: by.to_string(),
             at: "2026-12-08T12:00:00Z".to_string(),
             kind,
-            parent: None,
+            reply_to: None,
             text: text.to_string(),
             revision: None,
             blind: false,
@@ -1057,38 +1057,56 @@ mod tests {
     }
 
     #[test]
-    fn entries_get_increasing_ids_and_replies_must_go_to_a_top_level_entry() {
+    fn entries_get_increasing_ids_and_replies_quote_any_note_or_task() {
         let mut thread = Thread::default();
         let task = thread
             .post(post("erik", Kind::Task, "Needs more gain"))
             .unwrap();
         let reply = thread
             .post(Post {
-                parent: Some(task),
+                reply_to: Some(task),
                 ..post("noterik", Kind::Note, "Agreed")
             })
             .unwrap();
         assert_eq!((task, reply), (1, 2));
 
-        let nested = thread.post(Post {
-            parent: Some(reply),
-            ..post("erik", Kind::Note, "A reply to a reply")
-        });
+        // Flat, as a chat is: a reply to a reply, and a reply that is a
+        // task, are entries like any other.
+        let to_reply = thread
+            .post(Post {
+                reply_to: Some(reply),
+                ..post("erik", Kind::Note, "A reply to a reply")
+            })
+            .unwrap();
+        let task_reply = thread
+            .post(Post {
+                reply_to: Some(task),
+                ..post("erik", Kind::Task, "Rerun with gain(10)")
+            })
+            .unwrap();
+        assert_eq!(thread.get(to_reply).unwrap().reply_to, Some(reply));
+        assert!(thread.get(task_reply).unwrap().is_open_task());
+
+        thread.resolve(task_reply, "erik", AT).unwrap();
+        let event = thread.last_id();
         assert!(matches!(
-            nested,
-            Err(NotesError::Refused("invalid_parent", _))
+            thread.post(Post {
+                reply_to: Some(event),
+                ..post("erik", Kind::Note, "To an event")
+            }),
+            Err(NotesError::Refused("invalid_reply", _))
         ));
-        let task_reply = thread.post(Post {
-            parent: Some(task),
-            ..post("erik", Kind::Task, "A task as a reply")
-        });
+        thread.delete(reply, "noterik", AT).unwrap();
         assert!(matches!(
-            task_reply,
-            Err(NotesError::Refused("invalid_kind", _))
+            thread.post(Post {
+                reply_to: Some(reply),
+                ..post("erik", Kind::Note, "To a deleted entry")
+            }),
+            Err(NotesError::Refused("invalid_reply", _))
         ));
         assert!(matches!(
             thread.post(Post {
-                parent: Some(99),
+                reply_to: Some(99),
                 ..post("erik", Kind::Note, "x")
             }),
             Err(NotesError::NoSuchEntry(99))
@@ -1201,19 +1219,19 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_cannot_be_converted() {
+    fn a_reply_converts_and_keeps_what_it_quotes() {
         let mut thread = Thread::default();
         let task = thread.post(post("erik", Kind::Task, "x")).unwrap();
         let reply = thread
             .post(Post {
-                parent: Some(task),
+                reply_to: Some(task),
                 ..post("erik", Kind::Note, "y")
             })
             .unwrap();
-        assert!(matches!(
-            thread.convert(reply, Kind::Task, "erik", AT),
-            Err(NotesError::Refused("not_convertible", _))
-        ));
+        thread.convert(reply, Kind::Task, "erik", AT).unwrap();
+        let converted = thread.get(reply).unwrap();
+        assert!(converted.is_open_task());
+        assert_eq!(converted.reply_to, Some(task));
     }
 
     #[test]
@@ -1222,7 +1240,7 @@ mod tests {
         let task = thread.post(post("erik", Kind::Task, "Secret")).unwrap();
         thread
             .post(Post {
-                parent: Some(task),
+                reply_to: Some(task),
                 ..post("noterik", Kind::Note, "Reply")
             })
             .unwrap();
@@ -1236,14 +1254,14 @@ mod tests {
         assert!(thread.resolve(task, "erik", AT).is_err());
         assert!(thread
             .post(Post {
-                parent: Some(task),
+                reply_to: Some(task),
                 ..post("erik", Kind::Note, "Late reply")
             })
             .is_err());
     }
 
     #[test]
-    fn a_blind_poster_sees_only_their_own_top_level_posts() {
+    fn a_blind_poster_sees_only_their_own_posts() {
         let mut thread = Thread::default();
         let blind = thread
             .post(Post {
@@ -1253,7 +1271,7 @@ mod tests {
             .unwrap();
         thread
             .post(Post {
-                parent: Some(blind),
+                reply_to: Some(blind),
                 ..post("erik", Kind::Note, "Is this the 2008 DEM?")
             })
             .unwrap();
@@ -1286,7 +1304,7 @@ mod tests {
         let task = thread.post(post("erik", Kind::Task, "x")).unwrap();
         assert!(thread
             .post(Post {
-                parent: Some(task),
+                reply_to: Some(task),
                 blind: true,
                 ..post("picker", Kind::Note, "y")
             })
@@ -1428,7 +1446,7 @@ mod tests {
         let text =
             std::fs::read_to_string(dir.path().join("notes/radargrams/line-01.json")).unwrap();
         for absent in [
-            "parent",
+            "reply_to",
             "revision",
             "blind",
             "edited_at",
@@ -1484,7 +1502,7 @@ mod tests {
         let task = second.post(post("erik", Kind::Task, "New task")).unwrap();
         second
             .post(Post {
-                parent: Some(task),
+                reply_to: Some(task),
                 ..post("noterik", Kind::Note, "Reply")
             })
             .unwrap();
@@ -1493,7 +1511,7 @@ mod tests {
         first.append(second);
         let ids: Vec<u64> = first.entries.iter().map(|entry| entry.id).collect();
         assert_eq!(ids, vec![1, 2, 3, 4]);
-        assert_eq!(first.entries[2].parent, Some(2));
+        assert_eq!(first.entries[2].reply_to, Some(2));
         assert_eq!(first.entries[3].event, Some(Event::Resolved { entry: 2 }));
     }
 

@@ -410,12 +410,17 @@ for writers in another process. Not JSON Lines: `jsonl` rotates and forgets.
   independent picking, so `MemberSet::notes_read_role` (operator unless an
   admin chooses `picker` or `viewer`) decides who reads. A viewer who reads
   never writes. Someone below it who may pick posts *blind*: to a
-  radargram, top-level, and sees afterwards only their own posts and their
-  resolution (`notes::Sight`). Replies to a blind post are hidden from its
+  radargram, not as a reply, and sees afterwards only their own posts and
+  their resolution (`notes::Sight`). Replies to a blind post are hidden from its
   author on purpose, so the operators can agree before answering.
 - **Reading survives a role cap.** A read-only server or an archived
   project caps `Caller::role` at viewer; `Caller::reader_role` is the role
   before that cap, and is what notes read at. Nothing else uses it.
+- **A thread is one flat feed.** A reply is an ordinary entry, note or
+  task, that quotes the one it answers (`reply_to`), as a chat app quotes,
+  rather than nesting under it. Nested replies hid the order things
+  happened in: a task, a reprocessing and the reply that closed the task
+  read as two separate places.
 - **Changes to a task are events in the thread** (`Event::Resolved`,
   `Reopened`, `Converted`). Any operator may resolve because resolving is
   visible and reversible; only the author edits their words.

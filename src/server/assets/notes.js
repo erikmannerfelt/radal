@@ -300,7 +300,7 @@
       post.disabled = true;
       status.textContent = "Posting…";
       const body = { text: value, kind: asTask.checked && replyTo == null ? "task" : "note" };
-      if (replyTo != null) body.parent = replyTo;
+      if (replyTo != null) body.reply_to = replyTo;
       const posted = await act(threadUrl(key), "POST", body);
       post.disabled = false;
       status.textContent = "";
@@ -323,7 +323,7 @@
       const mine = entry.by === data.you;
       const box = el("div", "notes-actions");
       if (options.readOnly || entry.deleted) return box;
-      const topLevel = entry.parent == null;
+      const topLevel = entry.reply_to == null;
       if (topLevel && may.post) {
         box.append(
           button("Reply", () => {
@@ -451,12 +451,12 @@
       const byId = new Map(entries.map((entry) => [entry.id, entry]));
       const replies = new Map();
       for (const entry of entries) {
-        if (entry.parent == null) continue;
-        if (!replies.has(entry.parent)) replies.set(entry.parent, []);
-        replies.get(entry.parent).push(entry);
+        if (entry.reply_to == null) continue;
+        if (!replies.has(entry.reply_to)) replies.set(entry.reply_to, []);
+        replies.get(entry.reply_to).push(entry);
       }
       const current = currentRevision(entries);
-      const topLevel = entries.filter((entry) => entry.parent == null);
+      const topLevel = entries.filter((entry) => entry.reply_to == null);
       const hasTasks = topLevel.some((entry) => entry.kind === "task");
       filterRow.hidden = !hasTasks;
 
@@ -533,7 +533,7 @@
   /* The one-line view of a thread: counts and the latest thing said. */
   function glance(data) {
     const said = data.entries.filter((entry) => entry.kind !== "event" && !entry.deleted);
-    const open = said.filter((entry) => entry.kind === "task" && !entry.resolved && entry.parent == null);
+    const open = said.filter((entry) => entry.kind === "task" && !entry.resolved && entry.reply_to == null);
     const unread = said.some((entry) => entry.id > data.seen && entry.by !== data.you);
     const parts = [];
     if (!said.length) parts.push(data.may.read ? "No notes yet" : "Nothing flagged");

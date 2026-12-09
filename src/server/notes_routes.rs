@@ -27,7 +27,7 @@
 //!
 //! - Post, reply: may read, and at least `picker`.
 //! - Post blind: a `picker` or `operator` who may not read, to a radargram,
-//!   top-level ([`notes::Sight::OwnPosts`]).
+//!   not as a reply ([`notes::Sight::OwnPosts`]).
 //! - Edit: the author. Delete and convert: the author, or an `admin`.
 //! - Resolve: an `operator`. Reopen: an `operator`, or the author.
 //!
@@ -174,9 +174,9 @@ pub(super) struct EntryView {
     #[schema(required = true)]
     by: Option<String>,
     kind: Kind,
-    /// The top-level note or task this replies to.
+    /// The note or task this replies to, and quotes.
     #[schema(required = true)]
-    parent: Option<u64>,
+    reply_to: Option<u64>,
     /// Markdown. Empty for an event, and for an entry that was deleted.
     text: String,
     /// `text` rendered from Markdown to HTML, with raw HTML in it escaped
@@ -209,7 +209,7 @@ impl From<Entry> for EntryView {
             at: entry.at,
             by: (!entry.by.is_empty()).then_some(entry.by),
             kind: entry.kind,
-            parent: entry.parent,
+            reply_to: entry.reply_to,
             html: if entry.text.is_empty() {
                 String::new()
             } else {
@@ -233,7 +233,7 @@ pub(super) struct Abilities {
     read: bool,
     /// Whether they may post notes, tasks and replies.
     post: bool,
-    /// Whether they may post blind: top-level, to a radargram, without
+    /// Whether they may post blind: not as a reply, to a radargram, without
     /// reading the thread.
     blind: bool,
     /// Whether they may resolve and reopen anyone's task.
@@ -319,12 +319,12 @@ pub(super) async fn get_thread(
 pub struct PostBody {
     /// Markdown, at most 10 000 characters.
     text: String,
-    /// `note` or `task`; `note` when left out. A reply is always a note.
+    /// `note` or `task`; `note` when left out.
     #[serde(default)]
     kind: Option<Kind>,
-    /// The top-level note or task this replies to.
+    /// The note or task this replies to, and quotes.
     #[serde(default)]
-    parent: Option<u64>,
+    reply_to: Option<u64>,
 }
 
 /// Post a note, a task or a reply. Someone who may not read notes posts
@@ -337,9 +337,9 @@ pub struct PostBody {
     request_body = PostBody,
     responses(
         (status = 201, description = "The entry as saved.", body = EntryView),
-        (status = 400, description = "`invalid_thread`, `empty_text`, `text_too_long`, `invalid_kind` or `invalid_parent`.", body = ErrorBody),
+        (status = 400, description = "`invalid_thread`, `empty_text`, `text_too_long`, `invalid_kind` or `invalid_reply`.", body = ErrorBody),
         (status = 403, description = "`notes_not_shared`: the caller may not read this thread, and a blind post goes only to a radargram.", body = ErrorBody),
-        (status = 404, description = "No such radargram or group, or no such parent entry.", body = ErrorBody),
+        (status = 404, description = "No such radargram or group, or no such entry to reply to.", body = ErrorBody),
     ),
     extensions(("x-ridal-needs" = json!(Needs::new(Who::Role(Role::Picker))))),
 )]
@@ -354,10 +354,10 @@ pub(super) async fn post_entry(
     let anchor = parse_thread(&thread)?;
     let kind = body.kind.unwrap_or(Kind::Note);
 
-    // Blind posts are top-level radargram posts, so the operators who read
+    // Blind posts go to a radargram and never reply, so the operators who read
     // them see them where the problem is.
     let blind = !access.post;
-    if blind && !(matches!(anchor, Anchor::Radargram(_)) && body.parent.is_none()) {
+    if blind && !(matches!(anchor, Anchor::Radargram(_)) && body.reply_to.is_none()) {
         return Err(ApiError::forbidden(
             "notes_not_shared",
             format!(
@@ -397,7 +397,7 @@ pub(super) async fn post_entry(
         by: access.user.as_str().to_string(),
         at: notes::now(),
         kind,
-        parent: body.parent,
+        reply_to: body.reply_to,
         text: body.text,
         revision,
         blind,

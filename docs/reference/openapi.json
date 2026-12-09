@@ -8166,7 +8166,7 @@
             }
           },
           "400": {
-            "description": "`invalid_thread`, `empty_text`, `text_too_long`, `invalid_kind` or `invalid_parent`.",
+            "description": "`invalid_thread`, `empty_text`, `text_too_long`, `invalid_kind` or `invalid_reply`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8196,7 +8196,7 @@
             }
           },
           "404": {
-            "description": "No such radargram or group, or no such parent entry.",
+            "description": "No such radargram or group, or no such entry to reply to.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12164,7 +12164,7 @@
           },
           "blind": {
             "type": "boolean",
-            "description": "Whether they may post blind: top-level, to a radargram, without\nreading the thread."
+            "description": "Whether they may post blind: not as a reply, to a radargram, without\nreading the thread."
           },
           "resolve": {
             "type": "boolean",
@@ -14898,7 +14898,7 @@
           "at",
           "by",
           "kind",
-          "parent",
+          "reply_to",
           "text",
           "html",
           "revision",
@@ -14929,13 +14929,13 @@
           "kind": {
             "$ref": "#/components/schemas/Kind"
           },
-          "parent": {
+          "reply_to": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int64",
-            "description": "The top-level note or task this replies to.",
+            "description": "The note or task this replies to, and quotes.",
             "minimum": 0
           },
           "text": {
@@ -18599,20 +18599,20 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Kind",
-                "description": "`note` or `task`; `note` when left out. A reply is always a note."
+                "description": "`note` or `task`; `note` when left out."
               },
               {
                 "type": "null"
               }
             ]
           },
-          "parent": {
+          "reply_to": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int64",
-            "description": "The top-level note or task this replies to.",
+            "description": "The note or task this replies to, and quotes.",
             "minimum": 0
           }
         }

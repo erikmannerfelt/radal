@@ -96,7 +96,7 @@ to viewers as well.
 Resolving, reopening and converting are written into the thread, with who
 did it and when, and so is each new revision of a radargram, so a note
 written before a reprocessing reads as one. A deleted entry leaves a line saying who deleted it, so the
-replies under it still make sense. Notes need an account: someone who is not
+replies quoting it still make sense. Notes need an account: someone who is not
 signed in never sees them, even in a project anyone can read.
 
 ## Downloads

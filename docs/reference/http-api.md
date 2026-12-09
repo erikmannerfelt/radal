@@ -274,16 +274,17 @@ the viewer draws it; downloading it as a file (`/raw`) still needs `picks`.
 Notes and tasks on a radargram, a group or the project. `{thread}` names
 which: `project`, `group:<id>` or `radargram:<id>`. Each thread is a list of
 entries, oldest first: a `note`, a `task` that someone can resolve, or an
-`event` that Ridal wrote, such as a task resolved or reopened. A reply names
-a top-level note or task as its `parent`.
+`event` that Ridal wrote, such as a task resolved or reopened. Threads are
+flat: a reply is an entry like any other, a note or a task, that names the
+entry it answers and quotes as its `reply_to`.
 
 Reading notes needs an account and the role the project's administrator
 chose in its access settings (`notes_read_role`), `operator` unless they
 chose `picker` or `viewer`. A viewer who may read never writes. A `picker`
 or `operator` below that role may still post *blind* to a radargram: a
-top-level note or task that the people who read notes see, after which the
+note or task, not a reply, that the people who read notes see, after which the
 poster sees only their own posts and whether each was resolved, not the
-replies. Everyone's role caps what they may change on a read-only server or
+replies to them. Everyone's role caps what they may change on a read-only server or
 in an archived project, but not what they may read.
 
 The author edits their own entries; the author or an `admin` deletes or

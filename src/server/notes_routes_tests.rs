@@ -123,7 +123,7 @@ async fn by_default_operators_read_and_pickers_post_blind() {
     let reply = say(
         &app,
         THREAD,
-        json!({"text": "Is this the 2008 DEM?", "parent": flag.body["id"]}),
+        json!({"text": "Is this the 2008 DEM?", "reply_to": flag.body["id"]}),
         &admin,
     )
     .await;
@@ -176,7 +176,7 @@ async fn a_blind_post_goes_only_to_a_radargram_and_never_as_a_reply() {
     let refused = say(
         &app,
         THREAD,
-        json!({"text": "A reply", "parent": note.body["id"]}),
+        json!({"text": "A reply", "reply_to": note.body["id"]}),
         &picker,
     )
     .await;
