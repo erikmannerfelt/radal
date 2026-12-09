@@ -4439,24 +4439,44 @@ pre.steps-highlight {
 }
 
 /* The quoted entry above a reply, and above the composer while writing
- * one: dark, as a chat app shows it, and a link back to the original. */
+ * one: a link back to the original. Smaller, muted and cut to two lines,
+ * with a bar and a name in the author's colour (`--person-hue`, the hue
+ * of their picture), so the reply under it is what reads first. */
 .notes-box button.note-quote,
 .notes-dialog button.note-quote,
 .note-quote {
+  --person-color: hsl(var(--person-hue, 200) 45% 40%);
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
   width: 100%;
   box-sizing: border-box;
   margin: var(--space-1) 0;
-  padding: var(--space-1) var(--space-2);
+  padding: 0.15rem var(--space-2);
   border: none;
-  border-left: 3px solid var(--color-accent);
+  border-left: 3px solid var(--person-color);
   border-radius: var(--radius-sm);
-  background: var(--color-surface-sunken);
+  background: color-mix(in srgb, var(--color-surface-sunken) 55%, transparent);
   color: var(--color-text-muted);
+  font-size: 0.8rem;
   font-weight: normal;
+  line-height: 1.35;
   text-align: left;
+}
+
+.notes-box button.note-quote:hover,
+.notes-dialog button.note-quote:hover {
+  background: var(--color-surface-sunken);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .note-quote {
+    --person-color: hsl(var(--person-hue, 200) 55% 68%);
+  }
+}
+
+:root[data-theme="dark"] .note-quote {
+  --person-color: hsl(var(--person-hue, 200) 55% 68%);
 }
 
 .note-quote-text {
@@ -4467,8 +4487,17 @@ pre.steps-highlight {
   overflow-wrap: anywhere;
 }
 
-.note-quote-text strong {
-  color: var(--color-text);
+.note-quote-who {
+  color: var(--person-color);
+  font-weight: 600;
+}
+
+.note-quote-said {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 
 .notes-box button.note-icon-button,

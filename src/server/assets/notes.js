@@ -149,6 +149,10 @@
     return value >>> 0;
   }
 
+  /* Someone's colour: the hue of their picture, which their name in a
+   * quote shares so the two read as the same person. */
+  const hueOf = (name) => hash(name || "", 0x9e3779b9) % 360;
+
   /* Someone's picture, made from their account name as GitHub's default
    * one is: a colour and a 5×5 pattern mirrored left to right, both from a
    * hash. The same name gives the same picture on every page and visit;
@@ -160,7 +164,7 @@
     let bits = hash(name, 0) & 0x7fff;
     // An empty or full grid is no pattern at all.
     if (bits === 0 || bits === 0x7fff) bits = hash(name, 7) & 0x7fff || 0x2a95;
-    const hue = hash(name, 0x9e3779b9) % 360;
+    const hue = hueOf(name);
     const cells = [];
     for (let column = 0; column < 3; column += 1) {
       for (let row = 0; row < 5; row += 1) {
@@ -275,16 +279,18 @@
     return null;
   }
 
-  /* The dark block over a reply, or over the composer while writing one:
-   * who said what, cut short. */
-  function quoteOf(target) {
+  /* The quote over a reply, or over the composer while writing one: who
+   * said what, cut short, and quieter than the reply itself, as a chat app
+   * draws it. `holder` takes the author's colour for its bar. */
+  function quoteOf(target, holder) {
     const box = el("span", "note-quote-text");
     if (!target) {
       box.append(el("em", null, "An earlier entry"));
     } else if (target.deleted) {
       box.append(el("em", null, `Deleted by ${target.deleted.by}`));
     } else {
-      box.append(el("strong", null, target.by || "Someone"), el("span", null, snippet(target.text, 140)));
+      holder.style.setProperty("--person-hue", String(hueOf(target.by)));
+      box.append(el("span", "note-quote-who", target.by || "Someone"), el("span", "note-quote-said", snippet(target.text, 200)));
     }
     return box;
   }
@@ -660,7 +666,7 @@
       if (entry.reply_to != null) {
         const quote = button("", () => jump(entry.reply_to), "note-quote");
         quote.title = "Show the original";
-        quote.append(icon("reply"), quoteOf(byId.get(entry.reply_to)));
+        quote.append(quoteOf(byId.get(entry.reply_to), quote));
         node.append(quote);
       }
       if (entry.deleted) {
@@ -728,9 +734,9 @@
       blindLine.hidden = !may.blind;
       const target = replyTo != null ? byId.get(replyTo) : null;
       if (target && !target.deleted && target.kind !== "event") {
+        replyLine.style.removeProperty("--person-hue");
         replyLine.replaceChildren(
-          icon("reply"),
-          quoteOf(target),
+          quoteOf(target, replyLine),
           iconButton("close", "Not a reply", () => {
             setReplyTo(null);
             render();
