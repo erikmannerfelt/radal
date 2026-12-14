@@ -186,9 +186,9 @@ Date
 
 An IceRadar file is HDF5 holding one or more *lines*. Each line is a
 sequence of traces, stored one per group with the digitizer settings and the
-GPS fix of that trace. Two versions of the acquisition software are known,
-with differently named fields, and Ridal reads both. There is no public
-description of the format, so what follows is what Ridal assumes.
+GPS fix of that trace. Three versions of the acquisition software are
+known, with differently named fields, and Ridal reads all three. There is no
+public description of the format, so what follows is what Ridal assumes.
 
 Lines
 : A file of one line is read like any other recording. A file of several
@@ -214,7 +214,9 @@ Antenna
 Date
 : The GPS gives the time of day in UTC. The date is the acquisition PC's,
   which is local time and may be off by hours, so Ridal warns that it used
-  it. A file whose PC clock was at its reset value (1 January 2000) is
+  it. It is read month first (`6/18/2024`), except in files that keep it
+  in an attribute of each trace's group, which write it day first
+  (`20/04/2024`). A file whose PC clock was at its reset value (1 January 2000) is
   refused until `--override date=YYYY-MM-DD` or the sidecar's `date` gives the date. A line that runs past
   midnight UTC continues into the next day.
 
