@@ -17,6 +17,11 @@
 //! - **v2** ("software version two", `.hdf5`): CamelCase names
 //!   (`DigitizerMetaData_xml`, `GPSData_xml`), root attributes naming the
 //!   acquisition software, and a `CreationTimestamp` on each line group.
+//! - **v3** (`.HDF5`, IceRadar 6.0.1, #590): v1's attribute names, but the
+//!   GPS fields named `Lat` and `Long` as in v2, root attributes as in v2,
+//!   and a `CreationTimestamp` on each location group, day first
+//!   (`20/04/2024 12:01:55 PM`). Its root says `H5DataVersion` 2.0.0 where
+//!   v2's says 3.1.0, so "v3" is the order Ridal met it in, not its age.
 //!
 //! The GPS fields are a `$GPGGA` sentence split into named fields, without
 //! the hemisphere letters. v1 calls the longitude `Long_ W` for data from
@@ -35,11 +40,12 @@ use ndarray::Array2;
 
 use crate::gpr;
 
-/// The two known attribute layouts.
+/// The three known attribute layouts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Layout {
     V1,
     V2,
+    V3,
 }
 
 /// The attribute and XML field names of a [`Layout`].
@@ -89,6 +95,11 @@ impl Layout {
                 sample_rate: "SampleRate",
                 initial_x: "RelativeInitialX",
                 x_increment: "XIncrement",
+            },
+            Layout::V3 => Names {
+                lat: "Lat",
+                lon: "Long",
+                ..Layout::V1.names()
             },
         }
     }
@@ -498,17 +509,26 @@ impl H5File {
     }
 }
 
-/// The PC clock's date in an IceRadar timestamp, `M/D/YYYY ...`.
+/// The PC clock's date in an IceRadar timestamp, `M/D/YYYY ...`, or
+/// `DD/MM/YYYY ...` when `day_first`.
 ///
-/// Month first in both layouts: v1's dates have days above 12 in the
-/// second field. v2's only example is the reset value `1/1/2000`, which
-/// cannot tell, so that is an assumption.
-fn pc_date(timestamp: &str) -> Option<chrono::NaiveDate> {
+/// Month first in v1 and v2: v1's dates have days above 12 in the second
+/// field. v2's only example is the reset value `1/1/2000`, which cannot
+/// tell, so that is an assumption. Day first in v3, whose dates have days
+/// above 12 in the first field, as ImpDAR also reads them; the field is
+/// zero-padded there, so it looks like a fixed format rather than the PC's
+/// locale.
+fn pc_date(timestamp: &str, day_first: bool) -> Option<chrono::NaiveDate> {
     let date = timestamp.split_whitespace().next()?;
     let mut parts = date.split('/');
-    let month = parts.next()?.parse().ok()?;
-    let day = parts.next()?.parse().ok()?;
+    let first = parts.next()?.parse().ok()?;
+    let second = parts.next()?.parse().ok()?;
     let year = parts.next()?.parse().ok()?;
+    let (month, day) = if day_first {
+        (second, first)
+    } else {
+        (first, second)
+    };
     chrono::NaiveDate::from_ymd_opt(year, month, day)
 }
 
@@ -554,10 +574,19 @@ fn read_line_meta(
     }
 
     let first = echogram(&line_name, 0);
+    let first_location = format!("/{line_name}/location_0");
     let layout = if file.string_attr(&first, "DigitizerMetaData_xml").is_some() {
         Layout::V2
     } else if file.string_attr(&first, "Digitizer-MetaData_xml").is_some() {
-        Layout::V1
+        // v1 dates a location in its comment, v3 in an attribute.
+        if file
+            .string_attr(&first_location, "CreationTimestamp")
+            .is_some()
+        {
+            Layout::V3
+        } else {
+            Layout::V1
+        }
     } else {
         return Err(format!(
             "{} is HDF5 but not an IceRadar layout Ridal knows: its traces have neither \
@@ -632,7 +661,7 @@ fn read_line_meta(
         None => {
             let timestamp = match layout {
                 Layout::V1 => file
-                    .comment(&format!("/{line_name}/location_0"))?
+                    .comment(&first_location)?
                     .rsplit("[delimiter]")
                     .next()
                     .unwrap_or_default()
@@ -640,8 +669,11 @@ fn read_line_meta(
                 Layout::V2 => file
                     .string_attr(&format!("/{line_name}"), "CreationTimestamp")
                     .unwrap_or_default(),
+                Layout::V3 => file
+                    .string_attr(&first_location, "CreationTimestamp")
+                    .unwrap_or_default(),
             };
-            let date = pc_date(&timestamp).ok_or_else(|| {
+            let date = pc_date(&timestamp, layout == Layout::V3).ok_or_else(|| {
                 super::UnknownDate::new(format!(
                     "{line_name} of {} gives no date the PC clock recorded ({timestamp:?}). \
                      Give the UTC date with --override date=YYYY-MM-DD (overrides= in Python)",
@@ -926,16 +958,26 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_pc_date_is_month_first() {
+    fn the_pc_date_is_month_first_but_in_v3() {
         assert_eq!(
-            pc_date("6/18/2024 1:30:00 PM"),
+            pc_date("6/18/2024 1:30:00 PM", false),
             chrono::NaiveDate::from_ymd_opt(2024, 6, 18)
         );
         assert_eq!(
-            pc_date("01/01/2000 06:00:00 AM "),
+            pc_date("01/01/2000 06:00:00 AM ", false),
             chrono::NaiveDate::from_ymd_opt(2000, 1, 1)
         );
-        assert_eq!(pc_date(""), None);
+        assert_eq!(pc_date("", false), None);
+        // As the v3 files of #590 have them, with the trailing space.
+        assert_eq!(
+            pc_date("20/04/2024 12:01:55 PM ", true),
+            chrono::NaiveDate::from_ymd_opt(2024, 4, 20)
+        );
+        assert_eq!(
+            pc_date("12/03/2024 10:19:29 AM ", true),
+            chrono::NaiveDate::from_ymd_opt(2024, 3, 12)
+        );
+        assert_eq!(pc_date("6/18/2024 1:30:00 PM", true), None);
     }
 
     /// One trace of a synthetic IceRadar file.
@@ -1000,7 +1042,7 @@ pub(crate) mod tests {
     ) {
         {
             let mut file = netcdf::create(path).unwrap();
-            if layout == Layout::V2 {
+            if layout != Layout::V1 {
                 file.add_attribute("HardwareID", "GX0/0000").unwrap();
             }
             for (l, traces) in lines.iter().enumerate() {
@@ -1011,6 +1053,11 @@ pub(crate) mod tests {
                 }
                 for (i, t) in traces.iter().enumerate() {
                     let mut location = line.add_group(&format!("location_{i}")).unwrap();
+                    if layout == Layout::V3 {
+                        location
+                            .add_attribute("CreationTimestamp", pc_timestamp)
+                            .unwrap();
+                    }
                     let mut capture = location.add_group("datacapture_0").unwrap();
                     capture
                         .add_dimension("phony_dim_0", t.record_length)
@@ -1031,7 +1078,7 @@ pub(crate) mod tests {
                     }
                     var.put_values(&values, ..).unwrap();
                     let (digitizer, gps_name) = match layout {
-                        Layout::V1 => (v1_digitizer(t), "GPS Cluster- MetaData_xml"),
+                        Layout::V1 | Layout::V3 => (v1_digitizer(t), "GPS Cluster- MetaData_xml"),
                         Layout::V2 => (v2_digitizer(t), "GPSData_xml"),
                     };
                     var.put_attribute(layout.names().digitizer, digitizer.as_str())
@@ -1330,6 +1377,38 @@ pub(crate) mod tests {
 
     #[test]
     #[cfg(not(target_os = "windows"))]
+    fn a_v3_line_is_positioned_and_dated_day_first() {
+        // #590: v1's attribute names, v2's `Lat` and `Long`, and the date in
+        // the location group.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("APR202412H0138.HDF5");
+        write_fixture(
+            &path,
+            Layout::V3,
+            &[vec![
+                trace(40, 256, Some("100155.0")),
+                trace(40, 256, Some("100156.0")),
+            ]],
+            "20/04/2024 12:01:55 PM ",
+        );
+        let meta = read_line_meta(&path, 0, None).unwrap();
+        assert!(meta.traces.iter().all(|t| t.fix.is_some()));
+        assert_eq!(
+            meta.date,
+            IceRadarDate::PcClock(chrono::NaiveDate::from_ymd_opt(2024, 4, 20).unwrap())
+        );
+        assert_eq!(meta.hardware_id.as_deref(), Some("GX0/0000"));
+
+        let gpr = process(&path, None, None, Some(20.)).unwrap();
+        let dated =
+            chrono::DateTime::from_timestamp(gpr.location.cor_points[0].time_seconds as i64, 0)
+                .unwrap();
+        assert_eq!(dated.to_rfc3339(), "2024-04-20T10:01:55+00:00");
+        assert!(gpr.location.cor_points[0].easting > 400_000.);
+    }
+
+    #[test]
+    #[cfg(not(target_os = "windows"))]
     fn a_sidecar_overrides_the_file_and_a_line_its_own_values() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("stor.h5");
@@ -1487,7 +1566,7 @@ pub(crate) mod tests {
     #[test]
     fn a_pc_date_that_cannot_be_read_asks_for_one() {
         let dir = tempfile::tempdir().unwrap();
-        for layout in [Layout::V1, Layout::V2] {
+        for layout in [Layout::V1, Layout::V2, Layout::V3] {
             let path = dir.path().join(format!("{layout:?}.h5"));
             write_fixture(&path, layout, &[vec![trace(40, 256, None)]], "18.6.2024");
             let error = read_line_meta(&path, 0, None).err().unwrap().to_string();
